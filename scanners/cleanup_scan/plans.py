@@ -156,7 +156,7 @@ def scan_category(config, out_dir, progress):
     dirs = sorted(p for p in Path(root).iterdir() if p.is_dir() and not p.name.startswith("."))
     progress.total(len(dirs))
     sessions = tmux_sessions()
-    items = []
+    wanted = []
     for plan_dir in dirs:
         stamps = _shallow_mtimes(plan_dir)
 
@@ -167,7 +167,9 @@ def scan_category(config, out_dir, progress):
                     "largest": [{"path": rel, "size_kb": kb} for rel, kb in subs[:5]],
                     "status": plan_status(plan_dir), "status_text": free_text_status(plan_dir)}
 
-        data = cached.get(str(plan_dir), fingerprint(**stamps), measure)
+        wanted.append((str(plan_dir), fingerprint(**stamps), measure))
+    items = []
+    for plan_dir, data in zip(dirs, cached.get_many(wanted, on_done=progress.step)):
         facts = {
             "worktrees": [{"path": p, "exists": Path(p).exists()} for p in sorted(recorded(plan_dir, "worktree"))],
             "live_lanes": [lane for lane in plan_lanes(plan_dir, config["tmux"]["lane_state_dir"]) if lane in sessions],
@@ -180,7 +182,6 @@ def scan_category(config, out_dir, progress):
                       "path": str(plan_dir), "branch": None, "head": None, "size_kb": data["size_kb"],
                       "mtime": data["mtime"], "verdict": verdict, "evidence": evidence,
                       "facts": {**facts, "gate": gate, "largest": data["largest"]}})
-        progress.step()
     cached.save()
     items.sort(key=lambda i: -(i["size_kb"] or 0))
     return {"root": root, "items": items, "stats": cached.stats()}

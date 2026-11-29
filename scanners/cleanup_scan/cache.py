@@ -56,6 +56,35 @@ class Cached:
         self.new[key] = {"fp": fp, "data": data}
         return data
 
+    def get_many(self, wanted, workers=8, on_done=None):
+        """[(key, fp, compute)] -> [data], recomputing changed items `workers` at a time."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        results = [None] * len(wanted)
+        stale = []
+        for i, (key, fp, compute) in enumerate(wanted):
+            self.total += 1
+            if needs_rescan(self.old, key, fp):
+                stale.append(i)
+            else:
+                results[i] = self.old[key]["data"]
+                self.reused += 1
+                if on_done:
+                    on_done()
+        pool = ThreadPoolExecutor(max_workers=workers)
+        try:
+            futures = {pool.submit(wanted[i][2]): i for i in stale}
+            for future, i in futures.items():
+                results[i] = future.result()
+                if on_done:
+                    on_done()
+        finally:
+            # On a deadline or error, queued items must not keep running after the scan gave up.
+            pool.shutdown(wait=False, cancel_futures=True)
+        for (key, fp, _), data in zip(wanted, results):
+            self.new[key] = {"fp": fp, "data": data}
+        return results
+
     def save(self):
         save(self.path, self.new)
 

@@ -328,7 +328,7 @@ def scan_category(config, out_dir, progress):
         prs = gh.pr_list(repo, config["gh_command"], out_dir)
         repo_out["gh_error"] = prs.get("error")
         heads = gh.by_head(prs.get("prs"))
-        records = []
+        wanted = []
         for wt in wts:
             path = wt["path"]
             if Path(path).resolve() == Path(repo).resolve():
@@ -349,11 +349,11 @@ def scan_category(config, out_dir, progress):
                 }
 
             fp = fingerprint(**worktree_fingerprint(wt, trunk_tip), noise=config["noise"]["extra"])
-            record = dict(cached.get(repo + "\0" + path, fp, facts))
+            wanted.append((repo + "\0" + path, fp, facts))
+        records = [dict(r) for r in cached.get_many(wanted, on_done=progress.step)]
+        for record in records:
             pr = heads.get(record["branch"] or "", {})
             record["merged_pr"], record["open_pr"] = pr.get("merged"), pr.get("open")
-            records.append(record)
-            progress.step()
         for w in records:
             for item in w.get("local_only_data") or []:
                 tgt = item.get("symlink_to")
