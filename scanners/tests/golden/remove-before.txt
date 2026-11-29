@@ -1,0 +1,9 @@
+REMOVED	/FIXTURE/app-merged	branch deleted
+SKIP	/FIXTURE/app-ahead-local	review FAIL
+SKIP	/FIXTURE/app-dirty	dirty=['M a.txt'] extra=[]
+REMOVED	/FIXTURE/app-noise-only	branch deleted
+PRUNED-HUSK	/FIXTURE/app-husk	
+REMOVED	/FIXTURE/app-detached-pushed	
+SKIP	/FIXTURE/app-symlinked-into	inbound symlinks: ['/FIXTURE/app-linker/shared-a']
+SKIP	/FIXTURE/app-unique-ignored	dirty=[] extra=['data/gold.json']
+REMOVED	/FIXTURE/app-ahead-pushed	branch kept (-d refused)

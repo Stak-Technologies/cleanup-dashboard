@@ -1,0 +1,36 @@
+{
+ "keys": [
+  "account",
+  "attached",
+  "blocked",
+  "ckpt_age",
+  "cmd",
+  "cpu_delta",
+  "created",
+  "cwd",
+  "klass",
+  "log",
+  "log_age",
+  "name",
+  "owner",
+  "paused",
+  "pid",
+  "rss_mb",
+  "verdict",
+  "why"
+ ],
+ "kill_lines": [
+  "tmux kill-session -t \"=ghost-mon\"",
+  "tmux kill-session -t \"=lane1-dog\"",
+  "tmux kill-session -t \"=lane1-mon\"",
+  "tmux kill-session -t \"=lane1\""
+ ],
+ "verdicts": {
+  "busy": "keep",
+  "ghost-mon": "orphan",
+  "idle": "flag",
+  "lane1": "prune",
+  "lane1-dog": "keep",
+  "lane1-mon": "keep"
+ }
+}

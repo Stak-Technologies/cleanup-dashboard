@@ -1,0 +1,261 @@
+[
+  {
+    "gh_authenticated": false,
+    "repo": "/FIXTURE/app",
+    "trunk": "origin/staging",
+    "worktrees": [
+      {
+        "ancestor_of_trunk": false,
+        "branch": "f/ahead-local",
+        "detached_sha": null,
+        "dirty_files": 0,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": [],
+        "mtime": "2026-01-01",
+        "name": "app-ahead-local",
+        "path": "/FIXTURE/app-ahead-local",
+        "recent_log": [
+          "784dd69 local only work",
+          "ea02543 Squashed PR (#7)",
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      },
+      {
+        "ancestor_of_trunk": false,
+        "branch": "f/ahead-pushed",
+        "detached_sha": null,
+        "dirty_files": 0,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": [],
+        "mtime": "2026-01-01",
+        "name": "app-ahead-pushed",
+        "path": "/FIXTURE/app-ahead-pushed",
+        "recent_log": [
+          "5ca2031 pushed but unmerged",
+          "ea02543 Squashed PR (#7)",
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      },
+      {
+        "ancestor_of_trunk": false,
+        "branch": null,
+        "detached_sha": "5ca20317",
+        "dirty_files": 0,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": [],
+        "mtime": "2026-01-01",
+        "name": "app-detached-pushed",
+        "path": "/FIXTURE/app-detached-pushed",
+        "recent_log": [
+          "5ca2031 pushed but unmerged",
+          "ea02543 Squashed PR (#7)",
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000,
+        "top_commit_subject": "pushed but unmerged"
+      },
+      {
+        "ancestor_of_trunk": true,
+        "branch": "f/dirty",
+        "detached_sha": null,
+        "dirty_files": 1,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": [],
+        "mtime": "2026-01-01",
+        "name": "app-dirty",
+        "path": "/FIXTURE/app-dirty",
+        "recent_log": [
+          "ea02543 Squashed PR (#7)",
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      },
+      {
+        "ancestor_of_trunk": true,
+        "branch": "f/husk",
+        "detached_sha": null,
+        "dirty_files": null,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": null,
+        "mtime": "2026-01-01",
+        "name": "app-husk",
+        "path": "/FIXTURE/app-husk",
+        "recent_log": [
+          "ea02543 Squashed PR (#7)",
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      },
+      {
+        "ancestor_of_trunk": true,
+        "branch": "f/linker",
+        "detached_sha": null,
+        "dirty_files": 1,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": [
+          {
+            "kind": "untracked",
+            "path": "shared-a",
+            "symlink_to": "/FIXTURE/app-symlinked-into/a.txt"
+          }
+        ],
+        "mtime": "2026-01-01",
+        "name": "app-linker",
+        "path": "/FIXTURE/app-linker",
+        "recent_log": [
+          "ea02543 Squashed PR (#7)",
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      },
+      {
+        "ancestor_of_trunk": false,
+        "branch": "f/merge-commit-ahead",
+        "detached_sha": null,
+        "dirty_files": 0,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": [],
+        "mtime": "2026-01-01",
+        "name": "app-merge-commit-ahead",
+        "path": "/FIXTURE/app-merge-commit-ahead",
+        "recent_log": [
+          "f1c70c5 Merge staging into stale branch",
+          "875e7b8 merged work",
+          "ea02543 Squashed PR (#7)",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      },
+      {
+        "ancestor_of_trunk": true,
+        "branch": "f/merged",
+        "detached_sha": null,
+        "dirty_files": 0,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": [],
+        "mtime": "2026-01-01",
+        "name": "app-merged",
+        "path": "/FIXTURE/app-merged",
+        "recent_log": [
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      },
+      {
+        "ancestor_of_trunk": true,
+        "branch": "f/noise-only",
+        "detached_sha": null,
+        "dirty_files": 0,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": [],
+        "mtime": "2026-01-01",
+        "name": "app-noise-only",
+        "path": "/FIXTURE/app-noise-only",
+        "recent_log": [
+          "ea02543 Squashed PR (#7)",
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      },
+      {
+        "ancestor_of_trunk": false,
+        "branch": "f/squashed",
+        "detached_sha": null,
+        "dirty_files": 0,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": [],
+        "mtime": "2026-01-01",
+        "name": "app-squashed",
+        "path": "/FIXTURE/app-squashed",
+        "recent_log": [
+          "c165379 squash part 2",
+          "1be91f9 squash part 1",
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      },
+      {
+        "ancestor_of_trunk": true,
+        "branch": "f/symlinked-into",
+        "depended_on_by": [
+          {
+            "target": "/FIXTURE/app-symlinked-into/a.txt",
+            "via": "shared-a",
+            "worktree": "app-linker"
+          }
+        ],
+        "detached_sha": null,
+        "dirty_files": 0,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": true,
+        "is_canonical_checkout": false,
+        "local_only_data": [],
+        "mtime": "2026-01-01",
+        "name": "app-symlinked-into",
+        "path": "/FIXTURE/app-symlinked-into",
+        "recent_log": [
+          "ea02543 Squashed PR (#7)",
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      },
+      {
+        "ancestor_of_trunk": true,
+        "branch": "f/unique-ignored",
+        "detached_sha": null,
+        "dirty_files": 0,
+        "gh_unavailable_note": "gh not authenticated in this repo \u2014 merge status via PR could not be checked; ancestor-check result is all you have. Say so in the audit rather than guessing.",
+        "holds_unprotected_data": false,
+        "is_canonical_checkout": false,
+        "local_only_data": [
+          {
+            "kb": 4,
+            "kind": "ignored",
+            "path": "data"
+          }
+        ],
+        "mtime": "2026-01-01",
+        "name": "app-unique-ignored",
+        "path": "/FIXTURE/app-unique-ignored",
+        "recent_log": [
+          "ea02543 Squashed PR (#7)",
+          "875e7b8 merged work",
+          "0c37938 base"
+        ],
+        "size_kb": 1000
+      }
+    ]
+  }
+]

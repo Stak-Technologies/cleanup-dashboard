@@ -1,0 +1,66 @@
+[
+ {
+  "baseRefName": "staging",
+  "headRefName": "feature/sample-0",
+  "headRefOid": "cc6e392803e53d9da47b7a61b0b983a52043149c",
+  "mergedAt": "2026-11-29T21:51:34Z",
+  "number": 1956,
+  "state": "MERGED"
+ },
+ {
+  "baseRefName": "staging",
+  "headRefName": "feature/sample-1",
+  "headRefOid": "0c8500dffead4d998e73abdf7e039c718d80d295",
+  "mergedAt": "2026-11-28T11:50:06Z",
+  "number": 1955,
+  "state": "MERGED"
+ },
+ {
+  "baseRefName": "staging",
+  "headRefName": "feature/sample-2",
+  "headRefOid": "a8221ad23806fb93bef53f65c6ea5b6e801a839e",
+  "mergedAt": "2026-11-28T06:52:21Z",
+  "number": 1954,
+  "state": "MERGED"
+ },
+ {
+  "baseRefName": "plan-0/main",
+  "headRefName": "feature/sample-3",
+  "headRefOid": "8046053d1b64467e4bc0821c7e4b215c2fd1695b",
+  "mergedAt": "2026-11-27T04:12:58Z",
+  "number": 1952,
+  "state": "MERGED"
+ },
+ {
+  "baseRefName": "plan-0/main",
+  "headRefName": "feature/sample-4",
+  "headRefOid": "945e4dfc9204fb3558713662c1a0eabb672402b5",
+  "mergedAt": "2026-11-27T02:45:14Z",
+  "number": 1951,
+  "state": "MERGED"
+ },
+ {
+  "baseRefName": "plan-0/main",
+  "headRefName": "feature/sample-5",
+  "headRefOid": "88345cf8a1bdf0a980bcd7730047b53638682fe6",
+  "mergedAt": "2026-11-27T00:08:35Z",
+  "number": 1950,
+  "state": "MERGED"
+ },
+ {
+  "baseRefName": "staging",
+  "headRefName": "feature/sample-6",
+  "headRefOid": "6c8181f7024cd0f7d46a6f9fd74fb03fc7d33bee",
+  "mergedAt": null,
+  "number": 1933,
+  "state": "OPEN"
+ },
+ {
+  "baseRefName": "plan-0/main",
+  "headRefName": "feature/sample-7",
+  "headRefOid": "bfd046f452e0a13e748972bdad4e6798a17d5bd8",
+  "mergedAt": null,
+  "number": 1892,
+  "state": "CLOSED"
+ }
+]

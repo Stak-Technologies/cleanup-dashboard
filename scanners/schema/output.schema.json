@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cleanup_scan <category>.json",
+  "type": "object",
+  "required": ["version", "category", "generated_at", "items", "stats"],
+  "properties": {
+    "version": {"type": "integer", "enum": [1]},
+    "category": {"type": "string", "enum": ["worktrees", "branches", "plans", "tmux"]},
+    "generated_at": {"type": "number"},
+    "error": {"type": "string"},
+    "repos": {"type": "array", "items": {"type": "object", "required": ["repo"]}},
+    "root": {"type": ["string", "null"]},
+    "sample_secs": {"type": "integer"},
+    "stats": {
+      "type": "object",
+      "required": ["total", "reused"],
+      "properties": {"total": {"type": "integer"}, "reused": {"type": "integer"}}
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "category", "repo", "name", "path", "branch", "head", "size_kb", "mtime", "verdict", "evidence", "facts"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string"},
+          "category": {"type": "string", "enum": ["worktrees", "plans", "local_branches", "remote_branches", "tmux"]},
+          "repo": {"type": ["string", "null"]},
+          "name": {"type": "string"},
+          "path": {"type": ["string", "null"]},
+          "branch": {"type": ["string", "null"]},
+          "head": {"type": ["string", "null"]},
+          "size_kb": {"type": ["integer", "null"], "description": "disk use; for tmux, resident memory"},
+          "mtime": {"type": ["number", "null"], "description": "unix seconds: folder mtime, tip commit date, or tmux session start"},
+          "verdict": {"type": "string", "enum": ["prune", "flag", "keep", "orphan"]},
+          "evidence": {"type": "string"},
+          "facts": {"type": "object"}
+        }
+      }
+    }
+  }
+}
