@@ -345,7 +345,9 @@ def scan_category(config, out_dir, progress):
                     "size_kb": _du_kb(path), "local_only_data": local_only_data(path),
                     "ancestor_of_trunk": is_ancestor(repo, ref, trunk) if ref else None,
                     "recent_log": recent_log(repo, ref, n=8) if ref else [],
-                    "inspected": list(verdict.inspect(path, repo, noise)),
+                    # A worktree folder that is gone (a deleted temp dir) has nothing on disk to inspect.
+                    "inspected": list(verdict.inspect(path, repo, noise)) if Path(path).is_dir() else [[], []],
+                    "missing": not Path(path).is_dir(),
                 }
 
             fp = fingerprint(**worktree_fingerprint(wt, trunk_tip), noise=config["noise"]["extra"])
@@ -363,13 +365,16 @@ def scan_category(config, out_dir, progress):
                             {"worktree": w["name"], "via": item["path"], "target": tgt})
         for w in records:
             verdict_name, evidence = verdict.classify(w, repo, trunk, today, noise, inspected=tuple(w["inspected"]))
+            if w.get("missing"):
+                evidence = "folder is gone; git still lists it (git worktree prune clears it). " + evidence
             items.append({
                 "id": w["path"], "category": "worktrees", "repo": repo, "name": w["name"], "path": w["path"],
                 "branch": w["branch"], "head": w["head"], "size_kb": w["size_kb"], "mtime": w["mtime_ts"],
                 "verdict": verdict_name, "evidence": verdict.plain(evidence),
                 "facts": {"ancestor_of_trunk": w["ancestor_of_trunk"], "dirty": w["inspected"][0],
                           "unique_ignored": w["inspected"][1], "depended_on_by": w.get("depended_on_by", []),
-                          "merged_pr": w["merged_pr"], "open_pr": w["open_pr"], "trunk": trunk},
+                          "merged_pr": w["merged_pr"], "open_pr": w["open_pr"], "trunk": trunk,
+                          "missing": w.get("missing", False)},
             })
     cached.save()
     return {"repos": repos_out, "items": items, "stats": cached.stats()}

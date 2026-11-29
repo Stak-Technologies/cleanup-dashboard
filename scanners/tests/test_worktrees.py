@@ -38,3 +38,13 @@ def test_find_repos_lists_canonical_checkouts_with_two_or_more_worktrees(tmp_pat
                           cwd=str(jobs.Path(jobs.__file__).parent.parent))
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == [{"path": str(repo_ro["repo"]), "worktrees": 13}]
+
+
+def test_a_worktree_whose_folder_is_gone_is_a_row_not_a_crash(tmp_path, repo_rw):
+    import shutil
+    shutil.rmtree(repo_rw["worktrees"]["noise-only"])
+    config, out = write_config(tmp_path, repo_rw), tmp_path / "out"
+    assert jobs.run_scan("worktrees", config, out) == 0
+    rows = {i["name"]: i for i in json.loads((out / "worktrees.json").read_text())["items"]}
+    assert rows["app-noise-only"]["facts"]["missing"] is True
+    assert rows["app-noise-only"]["evidence"].startswith("folder is gone")
