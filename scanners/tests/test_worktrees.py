@@ -26,3 +26,15 @@ def test_worktree_rows_carry_the_legacy_verdicts(tmp_path, repo_ro):
         "app-merged", "app-noise-only", "app-linker", "app-husk", "app-detached-pushed"}
     assert rows["app-unique-ignored"]["facts"]["unique_ignored"] == ["data/gold.json"]
     assert rows["app-ahead-local"]["facts"]["open_pr"]["number"] == 9
+
+
+def test_find_repos_lists_canonical_checkouts_with_two_or_more_worktrees(tmp_path, repo_ro):
+    import subprocess
+    single = tmp_path / "nested/single"
+    single.mkdir(parents=True)
+    git(single, "init", "-q")
+    done = subprocess.run(["python3", "-m", "cleanup_scan", "find-repos", "--root", str(repo_ro["root"]),
+                           "--root", str(tmp_path)], capture_output=True, text=True,
+                          cwd=str(jobs.Path(jobs.__file__).parent.parent))
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [{"path": str(repo_ro["repo"]), "worktrees": 13}]

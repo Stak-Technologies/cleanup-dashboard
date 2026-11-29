@@ -3,6 +3,7 @@
 The skill keeps its own repo list and CLI; this module holds the scanning functions.
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -372,3 +373,26 @@ def scan_category(config, out_dir, progress):
             })
     cached.save()
     return {"repos": repos_out, "items": items, "stats": cached.stats()}
+
+
+SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", "Library"}
+
+
+def find_repos(roots, max_depth=4, min_worktrees=2):
+    """Canonical checkouts (a `.git` folder) under `roots` with at least `min_worktrees` worktrees."""
+    found = []
+    for root in roots:
+        root = Path(root).expanduser()
+        base_depth = len(root.parts)
+        for dirpath, dirnames, _ in os.walk(root):
+            if (Path(dirpath) / ".git").is_dir():
+                count = len(worktree_list(dirpath))
+                if count >= min_worktrees:
+                    found.append({"path": str(Path(dirpath).resolve()), "worktrees": count})
+                dirnames[:] = []
+                continue
+            if len(Path(dirpath).parts) - base_depth >= max_depth:
+                dirnames[:] = []
+            else:
+                dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS)
+    return sorted({r["path"]: r for r in found}.values(), key=lambda r: r["path"])

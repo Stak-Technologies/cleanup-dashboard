@@ -1,0 +1,7 @@
+{
+  "name": "cleanup-dashboard",
+  "version": "0.1.0",
+  "description": "A pane that shows worktrees, plan folders, branches and tmux sessions with prune / flag / keep verdicts, from cached background scans.",
+  "types": "./types/index.d.ts",
+  "license": "MIT"
+}
