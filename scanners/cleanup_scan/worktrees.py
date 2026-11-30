@@ -306,7 +306,9 @@ def scan_category(config, out_dir, progress):
     """Pane scan: every non-canonical worktree of the configured repos with its legacy verdict."""
     import datetime
 
-    from . import gh, verdict
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import gh, proof, verdict
     from .cache import Cached, fingerprint
 
     noise = verdict.compile_noise(config["noise"]["extra"])
@@ -314,6 +316,10 @@ def scan_category(config, out_dir, progress):
     repos_out, items = [], []
     plan = [(r, worktree_list(r["path"])) for r in config["repos"] if Path(r["path"]).is_dir()]
     gh.prefetch(config, out_dir)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        provers = dict(zip([r["path"] for r, _ in plan], pool.map(lambda r: proof.Repo(
+            r["path"], r["integration_branches"], config, out_dir, gh_ttl=gh.TTL_SECS), [r for r, _ in plan])))
+    env = proof.Environment(provers.values())
     progress.total(sum(len(wts) for _, wts in plan))
     today = datetime.date.today()
     for repo_cfg, wts in plan:
@@ -366,6 +372,17 @@ def scan_category(config, out_dir, progress):
                             {"worktree": w["name"], "via": item["path"], "target": tgt})
         _, remote_refs = run(["git", "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes"], cwd=repo)
         remotes_fp = fingerprint(refs=remote_refs)
+        prover = provers[repo]
+        proof_wanted = []
+        for w, (key, fp, _) in zip(records, wanted):
+            has_link = Path(w["path"], ".git").exists()
+            proof_fp = fingerprint(item=fp, refs=prover.refs, fetch=prover.fetch_error, link=has_link,
+                                   prs=[prover.prs_complete, [p for p in prover.prs or [] if p["headRefOid"] == w["head"]]])
+            proof_wanted.append((key + "\0proof", proof_fp, (lambda w=w: proof.prove_content(prover, w["path"], [proof.norm(w["path"])]))
+                                 if has_link else (lambda: None)))
+        contents = cached.get_many(proof_wanted, count=False)
+        for w, content in zip(records, contents):
+            w["proof"] = proof.summary(proof.prove_worktree(prover, env, w["path"], [proof.norm(w["path"])], content))
         for w, (key, fp, _) in zip(records, wanted):
             # classify runs cherry and `branch -r --contains`, slow on repos with many remote branches.
             classify_fp = fingerprint(item=fp, remotes=remotes_fp, today=today.isoformat(),
@@ -381,7 +398,7 @@ def scan_category(config, out_dir, progress):
                 "facts": {"ancestor_of_trunk": w["ancestor_of_trunk"], "dirty": w["inspected"][0],
                           "unique_ignored": w["inspected"][1], "depended_on_by": w.get("depended_on_by", []),
                           "merged_pr": w["merged_pr"], "open_pr": w["open_pr"], "trunk": trunk,
-                          "missing": w.get("missing", False)},
+                          "missing": w.get("missing", False), "proof": w["proof"]},
             })
     cached.save()
     return {"repos": repos_out, "items": items, "stats": cached.stats()}

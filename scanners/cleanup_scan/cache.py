@@ -57,19 +57,19 @@ class Cached:
         self.new[key] = {"fp": fp, "data": data}
         return data
 
-    def get_many(self, wanted, workers=8, on_done=None):
-        """[(key, fp, compute)] -> [data], recomputing changed items `workers` at a time."""
+    def get_many(self, wanted, workers=8, on_done=None, count=True):
+        """[(key, fp, compute)] -> [data], recomputing changed items `workers` at a time. `count` as in `get`."""
         from concurrent.futures import ThreadPoolExecutor
 
         results = [None] * len(wanted)
         stale = []
         for i, (key, fp, compute) in enumerate(wanted):
-            self.total += 1
+            self.total += count
             if needs_rescan(self.old, key, fp):
                 stale.append(i)
             else:
                 results[i] = self.old[key]["data"]
-                self.reused += 1
+                self.reused += count
                 if on_done:
                     on_done()
         pool = ThreadPoolExecutor(max_workers=workers)

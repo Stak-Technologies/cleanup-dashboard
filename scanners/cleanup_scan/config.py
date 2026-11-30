@@ -18,6 +18,7 @@ DEFAULTS = {
     "tmux": {"infra": {}, "lane_state_dir": None, "lane_sh": None, "checkpoint_dir": None,
              "sample_secs": 20, "idle_min": 120},
     "scan_deadline_secs": 1800,
+    "state_dir": "~/.cache/cleanup-dashboard/state",
 }
 
 
@@ -84,4 +85,5 @@ def load_config(path=DEFAULT_PATH):
     for key in ("lane_state_dir", "lane_sh", "checkpoint_dir"):
         cfg["tmux"][key] = _path(cfg["tmux"][key])
     cfg["scan_deadline_secs"] = int(raw.get("scan_deadline_secs", cfg["scan_deadline_secs"]))
+    cfg["state_dir"] = _path(raw.get("state_dir", cfg["state_dir"]))
     return cfg

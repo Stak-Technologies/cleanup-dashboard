@@ -1,0 +1,244 @@
+"""RT-06 (re-prove and pin at delete time), IT-03 (worktree deletes on the fixture states) and IT-08 (a flagged
+delete is backed up first and the backup restores; every delete is in the recovery log)."""
+import json
+import stat
+import subprocess
+import tarfile
+
+import proof_fixtures as pf
+from conftest import write_config
+from fixtures import commit, git
+
+from cleanup_scan import delete, jobs, proof
+from cleanup_scan.config import load_config
+
+
+def setup(tmp_path, name="x", start="origin/staging", branch=True):
+    f = pf.base_repo(tmp_path / "r")
+    p = pf.worktree(f, name, start=start, branch=branch)
+    cfg = load_config(pf.config([f], tmp_path))
+    return f, p, cfg
+
+
+def proven(cfg, tmp_path, p):
+    [result] = proof.prove(cfg, [{"category": "worktrees", "path": str(p)}], tmp_path / "out")
+    assert result["verdict"] == "prune", result["unproven"]
+    return result
+
+
+def act(cfg, tmp_path, result, **kw):
+    return delete.act(cfg, result, tmp_path / "state", **kw)
+
+
+def log_lines(tmp_path):
+    path = tmp_path / "state/recovery.log"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+# --- RT-06 ------------------------------------------------------------------------------------------------
+
+def test_rt06_commit_between_proof_and_remove_is_skipped(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    result = proven(cfg, tmp_path, p)
+    sha = commit(p, "late.txt", "late\n", "committed after the proof")
+    out = act(cfg, tmp_path, result)
+    assert out["status"] == "SKIPPED" and "HEAD moved" in out["reason"]
+    assert p.is_dir() and git(f["repo"], "rev-parse", "f/x") == sha
+
+
+def test_rt06_file_added_between_proof_and_remove_is_skipped(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    result = proven(cfg, tmp_path, p)
+    (p / "late.txt").write_text("new work\n")
+    out = act(cfg, tmp_path, result)
+    assert out["status"] == "SKIPPED" and "changed since" in out["reason"]
+    assert (p / "late.txt").read_text() == "new work\n"
+
+
+def test_rt06_ignored_file_added_inside_a_collapsed_folder_is_skipped(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    (p / "data").mkdir()
+    (f["repo"] / "data").mkdir()
+    for root in (p, f["repo"]):
+        (root / "data/copy.json").write_text("{}\n")
+    result = proven(cfg, tmp_path, p)
+    (p / "data/new.json").write_text('{"new": true}\n')
+    out = act(cfg, tmp_path, result)
+    assert out["status"] == "SKIPPED" and (p / "data/new.json").exists()
+
+
+def test_rt06_untracked_file_edited_in_place_is_skipped(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    pf.land_on_staging(f, {"u.txt": "u\n"}, "staging has u")
+    (p / "u.txt").write_text("u\n")
+    result = proven(cfg, tmp_path, p)
+    (p / "u.txt").write_text("U\n")
+    out = act(cfg, tmp_path, result)
+    assert out["status"] == "SKIPPED" and (p / "u.txt").read_text() == "U\n"
+
+
+def test_rt06_branch_moved_between_proof_and_remove_is_skipped(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    result = proven(cfg, tmp_path, p)
+    git(f["repo"], "checkout", "-q", "-b", "elsewhere")
+    moved = commit(f["repo"], "m.txt", "m\n", "moved")
+    git(f["repo"], "checkout", "-q", "staging")
+    git(f["repo"], "update-ref", "refs/heads/f/x", moved)
+    out = act(cfg, tmp_path, result)
+    assert out["status"] == "SKIPPED" and p.is_dir()
+    assert git(f["repo"], "rev-parse", "f/x") == moved
+
+
+def test_rt06_detached_head_commit_is_skipped_and_leaves_the_rescue_ref(tmp_path):
+    f, p, cfg = setup(tmp_path, branch=False)
+    result = proven(cfg, tmp_path, p)
+    tip = result["tip"]
+    late = commit(p, "late.txt", "late\n", "detached commit after the proof")
+    out = act(cfg, tmp_path, result)
+    assert out["status"] == "SKIPPED" and p.is_dir()
+    assert git(f["repo"], "rev-parse", f"refs/cleanup-rescue/{tip}") == tip
+    assert git(p, "rev-parse", "HEAD") == late
+
+
+def test_rt06_remove_reproves_instead_of_trusting_the_scan(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    commit(p, "work.txt", "w\n", "unmerged")
+    [out] = delete.remove(cfg, [{"category": "worktrees", "id": str(p), "path": str(p), "verdict": "prune"}],
+                          tmp_path / "out", tmp_path / "state")
+    assert out["status"] == "SKIPPED" and "flag" in out["reason"] and p.is_dir()
+
+
+# --- IT-03 ------------------------------------------------------------------------------------------------
+
+def test_it03_worktree_deletes_on_the_fixture_states(tmp_path, repo_rw):
+    config_path, out = write_config(tmp_path, repo_rw), tmp_path / "out"
+    cfg = load_config(config_path)
+    items = [{"category": "worktrees", "id": str(p), "path": str(p), "name": p.name}
+             for p in repo_rw["worktrees"].values()]
+    results = {r["id"]: r for r in delete.remove(cfg, items, out, tmp_path / "state")}
+    status = {name: results[str(p)]["status"] for name, p in repo_rw["worktrees"].items()}
+    assert {n for n, s in status.items() if s == "REMOVED"} == {
+        "merged", "squashed", "noise-only", "linker", "merge-commit-ahead", "husk"}
+    for name, p in repo_rw["worktrees"].items():
+        if status[name] == "SKIPPED":
+            assert results[str(p)]["reason"], name
+            assert p.is_dir(), name
+        elif name != "husk":
+            assert not p.exists(), name
+    assert "detached-pushed" in status and status["detached-pushed"] == "SKIPPED"
+    listed = git(repo_rw["repo"], "worktree", "list", "--porcelain")
+    assert str(repo_rw["worktrees"]["husk"]) not in listed
+    assert (repo_rw["worktrees"]["husk"] / "a.txt").exists(), "a husk's folder is left in place"
+    branches = git(repo_rw["repo"], "branch", "--format=%(refname:short)").split()
+    for name in ("merged", "squashed", "noise-only", "linker", "merge-commit-ahead"):
+        assert f"f/{name}" not in branches, name
+    assert "f/husk" in branches and "f/ahead-local" in branches
+    assert len(log_lines(tmp_path)) == 6
+
+
+def test_it03_the_canonical_checkout_and_a_missing_folder(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    [canon] = delete.remove(cfg, [{"category": "worktrees", "id": str(f["repo"]), "path": str(f["repo"])}],
+                            tmp_path / "out", tmp_path / "state")
+    assert canon["status"] == "SKIPPED" and f["repo"].is_dir()
+    import shutil
+    shutil.rmtree(p)
+    [gone] = delete.remove(cfg, [{"category": "worktrees", "id": str(p), "path": str(p)}],
+                           tmp_path / "out", tmp_path / "state")
+    assert gone["status"] == "REMOVED", gone
+    assert str(p) not in git(f["repo"], "worktree", "list", "--porcelain")
+
+
+def test_it03_remove_cli_returns_json_per_item(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    q = pf.worktree(f, "y")
+    commit(q, "w.txt", "w\n", "unmerged")
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"category": "worktrees", "id": str(p), "path": str(p)},
+                                 {"category": "worktrees", "id": str(q), "path": str(q)},
+                                 {"category": "remote_branches", "id": "r\0refs/remotes/origin/x"}]))
+    done = subprocess.run(["python3", "-m", "cleanup_scan", "remove", "--config", str(tmp_path / "config.json"),
+                           "--items", str(items), "--out", str(tmp_path / "out"), "--state", str(tmp_path / "state")],
+                          capture_output=True, text=True, cwd=str(jobs.Path(jobs.__file__).parent.parent))
+    assert done.returncode == 0, done.stderr
+    results = json.loads(done.stdout)["results"]
+    assert [r["status"] for r in results] == ["REMOVED", "SKIPPED", "SKIPPED"]
+    assert "show-only" in results[2]["reason"]
+
+
+# --- IT-08 ------------------------------------------------------------------------------------------------
+
+def flagged_worktree(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    sha = commit(p, "work.txt", "unmerged work\n", "unmerged")
+    (p / "data").mkdir()
+    (p / "data/gold.json").write_text('{"irreplaceable": true}\n')
+    (p / "a.txt").write_text("staged version\n")
+    git(p, "add", "a.txt")
+    (p / "a.txt").write_text("worktree version\n")
+    (p / "notes.txt").write_text("untracked notes\n")
+    return f, p, cfg, sha
+
+
+def item(p, **kw):
+    return {"category": "worktrees", "id": str(p), "path": str(p), "name": p.name, **kw}
+
+
+def test_it08_flagged_needs_the_typed_name_and_goes_alone(tmp_path):
+    f, p, cfg, _ = flagged_worktree(tmp_path)
+    q = pf.worktree(f, "y")
+    [no_confirm] = delete.remove(cfg, [item(p)], tmp_path / "out", tmp_path / "state")
+    [wrong] = delete.remove(cfg, [item(p, confirm="app-y")], tmp_path / "out", tmp_path / "state")
+    batch = delete.remove(cfg, [item(p, confirm=p.name), item(q)], tmp_path / "out", tmp_path / "state")
+    assert no_confirm["status"] == wrong["status"] == batch[0]["status"] == "SKIPPED"
+    assert "one at a time" in batch[0]["reason"] and p.is_dir()
+    assert not (tmp_path / "state/backups").exists()
+
+
+def test_it08_flagged_delete_backs_up_first_and_the_backup_restores(tmp_path):
+    f, p, cfg, sha = flagged_worktree(tmp_path)
+    [out] = delete.remove(cfg, [item(p, confirm=p.name)], tmp_path / "out", tmp_path / "state")
+    assert out["status"] == "REMOVED", out
+    assert not p.exists()
+    backup = tmp_path / "state" / out["backup"]
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / "state/backups").stat().st_mode) == 0o700
+    fresh = tmp_path / "restore"
+    git(tmp_path, "clone", "-q", str(f["origin"]), str(fresh))
+    git(fresh, "fetch", "-q", str(backup / "commits.bundle"), "refs/heads/f/x:refs/heads/restored")
+    assert git(fresh, "rev-parse", "restored") == sha
+    files = tmp_path / "files"
+    with tarfile.open(backup / "files.tar") as tar:
+        tar.extractall(files)
+    assert (files / "worktree/data/gold.json").read_text() == '{"irreplaceable": true}\n'
+    assert (files / "worktree/a.txt").read_text() == "worktree version\n"
+    assert (files / "worktree/notes.txt").read_text() == "untracked notes\n"
+    assert (files / "index/a.txt").read_text() == "staged version\n"
+    [line] = log_lines(tmp_path)
+    assert line["path"] == str(p) and line["tip"] == sha and line["backup"] == out["backup"]
+
+
+def test_it08_every_delete_writes_a_recovery_line_before_acting(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    [out] = delete.remove(cfg, [item(p)], tmp_path / "out", tmp_path / "state")
+    assert out["status"] == "REMOVED"
+    [line] = log_lines(tmp_path)
+    assert line["repo"] == str(f["repo"]) and line["branch"] == "f/x" and line["proofs"]
+    assert line["tip"] == git(f["repo"], "rev-parse", "origin/staging")
+
+
+def test_it08_backups_older_than_30_days_are_purged(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    old = tmp_path / "state/backups/2000-01-01/x"
+    old.mkdir(parents=True)
+    recent = tmp_path / f"state/backups/{delete.today()}/y"
+    recent.mkdir(parents=True)
+    delete.remove(cfg, [item(p)], tmp_path / "out", tmp_path / "state")
+    assert not old.parent.exists() and recent.exists()
+
+
+def test_never_force_twice_and_never_branch_D():
+    for name in ("proof.py", "delete.py"):
+        text = (jobs.Path(jobs.__file__).parent / name).read_text()
+        assert '"-D"' not in text and "branch -D" not in text and "'-D'" not in text, name
+        assert text.count('"--force"') <= 1, name
