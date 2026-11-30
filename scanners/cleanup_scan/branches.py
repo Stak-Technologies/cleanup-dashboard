@@ -136,12 +136,13 @@ def repo_branches(repo, integration, gh_command, out_dir, cached, progress, remo
         result = classify_branch(facts)
         if result is None:
             continue
-        if kind == "local" and prover is not None:
+        verdict, evidence = result
+        # A kept branch (checked out somewhere, or an open PR) is never offered for deletion, so it gets no proof.
+        if kind == "local" and prover is not None and verdict != "keep":
             prs_here = [p for p in prover.prs or [] if p["headRefOid"] == tip]
             facts["proof"] = cached.get(f"{repo}\0proof\0{tip}", fingerprint(
                 tip=tip, refs=prover.refs, fetch=prover.fetch_error, prs=[prover.prs_complete, prs_here]),
                 lambda tip=tip: _branch_proof(prover, tip), count=False)
-        verdict, evidence = result
         items.append({"id": f"{repo}\0{ref}", "category": f"{kind}_branches", "repo": repo, "name": name,
                       "path": None, "branch": name, "head": tip, "size_kb": None, "mtime": when,
                       "verdict": verdict, "evidence": evidence, "facts": facts})

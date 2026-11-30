@@ -472,3 +472,18 @@ def test_ut09_proof_noise_is_strict():
     assert set(proof.PROOF_NOISE) >= {"node_modules", ".next", "__pycache__", ".gradle", ".venv"}
     for never in (".claude", "playwright", "change_orders", "smoke-screenshots", "build", "dist", ".cache"):
         assert never not in proof.PROOF_NOISE
+
+
+def test_ut09_bulk_ignored_data_is_flagged_without_comparing(tmp_path, monkeypatch):
+    f = pf.base_repo(tmp_path / "r")
+    p = pf.worktree(f, "x")
+    (p / "build").mkdir()
+    for i in range(4):
+        (p / f"build/{i}.o").write_text("same\n")
+    (f["repo"] / "build").mkdir()
+    for i in range(4):
+        (f["repo"] / f"build/{i}.o").write_text("same\n")
+    assert prove_one(f, tmp_path, wt_target(p))["verdict"] == "prune"
+    monkeypatch.setattr(proof, "BULK_FILES", 3)
+    result = prove_one(f, tmp_path, wt_target(p))
+    assert result["verdict"] == "flag" and "bulk local data" in result["unproven"][0]["reason"]

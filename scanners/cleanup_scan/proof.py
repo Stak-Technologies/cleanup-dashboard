@@ -24,6 +24,9 @@ IN_PROGRESS = ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD",
 STRICT_GIT = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.quotePath=false"]
 FETCH_FRESH_SECS = 60
 LISTED_MAX = 50
+# Past this many ignored data files the comparison takes minutes per worktree (Android build/ folders), so the
+# worktree is flagged as bulk local data instead of compared file by file (model-review-checks 3.14).
+BULK_FILES = 20_000
 
 
 def git(cwd, *args, text=True, input=None):
@@ -330,7 +333,11 @@ def check_files(r, path, inv, batch_roots, other_checkouts):
             continue
         if not r.in_integration(rel, _mode(full), hashes.get(rel) or "?"):
             unproven.append({"check": "C", "path": rel, "reason": f"untracked file not in {where}"})
-    for rel in inv["candidates"]:
+    bulk = len(inv["candidates"]) > BULK_FILES
+    if bulk:
+        unproven.append({"check": "D", "reason": f"bulk local data: {len(inv['candidates'])} ignored files outside the "
+                                                 f"regenerable list, too many to compare one by one"})
+    for rel in [] if bulk else inv["candidates"]:
         full = os.path.join(path, rel)
         if os.path.islink(full):
             continue
