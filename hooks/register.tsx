@@ -200,6 +200,7 @@ async function findRepos($: Engine) {
     findNote: result.exitCode !== 0 ? 'search failed' : `${found.length} repo${found.length === 1 ? '' : 's'} with 2 or more worktrees` }))
 }
 
+// A press handler has 10 seconds; scans, finds and deletes run on after it returns and redraw through the atoms.
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'cleanup', description: 'Show worktrees, plan folders, branches and tmux sessions with prune / flag / keep verdicts' })
@@ -224,21 +225,21 @@ export const register: Register = on => {
     if (v.isSettings) {
       return drawSettings(ui, settings, v.discovered, v.findNote, v.isFinding, home, {
         save: fn => saveSettings($, fn),
-        find: () => findRepos($),
+        find: async () => void findRepos($),
         close: async () => {
           await update($, view, old => ({ ...old, isSettings: false }))
-          await startScans($, true)
+          void startScans($, true)
         },
       })
     }
     return drawPane(ui, s, settings, v, now, {
       tab: (c: Category) => update($, view, old => ({ ...old, tab: c, offset: 0 })),
       page: (offset: number) => update($, view, old => ({ ...old, offset })),
-      refresh: () => startScans($, true),
+      refresh: async () => void startScans($, true),
       settings: () => update($, view, old => ({ ...old, isSettings: true })),
       check: (id: string) => update($, view, old => ({ ...old, checked: old.checked.includes(id) ? old.checked.filter(x => x !== id) : [...old.checked, id] })),
       ask: (p: Pending) => update($, view, old => ({ ...old, pending: p, deleteNote: null })),
-      confirm: (typed?: string) => runDelete($, typed),
+      confirm: async (typed?: string) => void runDelete($, typed),
       cancel: () => update($, view, old => ({ ...old, pending: null, deleteNote: null })),
     })
   })
