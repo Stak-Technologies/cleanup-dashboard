@@ -38,11 +38,17 @@ test('the pane shows each category from the scan files, on every surface', async
   }
 })
 
-test('the pane is read-only: no delete control anywhere', async ($, on) => {
+test('remote branches and keep rows have no delete control; prune and flag rows do', async ($, on) => {
   await openPane($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
-  const labels = (await ui.findAll({ type: 'Button' } as any)).map((b: any) => String(b.props.label ?? ''))
-  expect(labels.some((l: string) => /delete|remove|prune/i.test(l))).toBe(false)
+  const keys = async () => (await ui.findAll({ type: 'Button' } as any)).map((b: any) => String(b.props.key ?? ''))
+  expect(await keys()).toContain('delete-worktrees:app-merged')
+  expect(await keys()).toContain('delete-worktrees:app-dirty')
+  await ui.press({ key: 'tab-remote_branches' } as any)
+  expect((await keys()).some((k: string) => k.startsWith('delete') || k.startsWith('check'))).toBe(false)
+  expect(await ui.find({ type: 'Text', text: /push origin --delete f\/gone/ })).toBeDefined()
+  await ui.press({ key: 'tab-plans' } as any)
+  expect((await keys()).some((k: string) => k.startsWith('delete-'))).toBe(false)
   await ui.unmount()
 })
 

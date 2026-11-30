@@ -21,7 +21,9 @@ export function scanFiles(items: Record<string, unknown[]>) {
 
 export const NOW = 1_800_000_000_000
 
-export function host(on: any, files: Record<string, string>, found: string[] = [], store: Record<string, unknown> = {}) {
+type RemoveReply = (items: any[]) => unknown[]
+
+export function host(on: any, files: Record<string, string>, found: string[] = [], store: Record<string, unknown> = {}, onRemove?: RemoveReply) {
   const runs: string[][] = []
   const clock = mock.clock(on, { now: NOW })
   const saved: Record<string, unknown> = JSON.parse(JSON.stringify(store))
@@ -37,6 +39,10 @@ export function host(on: any, files: Record<string, string>, found: string[] = [
     if (cmd === 'mv') {
       files[e.argv[3]!] = files[e.argv[2]!]!
       delete files[e.argv[2]!]
+    }
+    if (e.argv.includes('remove') && onRemove) {
+      const items = JSON.parse(files[e.argv[e.argv.indexOf('--items') + 1]!]!)
+      return { value: { exitCode: 0, stdout: JSON.stringify({ results: onRemove(items) }), stderr: '' } }
     }
     if (e.argv.includes('find-repos')) return { value: { exitCode: 0, stdout: JSON.stringify(found.map(path => ({ path, worktrees: 2 }))), stderr: '' } }
     return { value: { exitCode: 0, stdout: '{"started": true}', stderr: '' } }

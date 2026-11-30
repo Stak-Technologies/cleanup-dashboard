@@ -53,16 +53,24 @@ export function size(kb: number | null): string {
   return `${kb} KB`
 }
 
-/** Rows of a `<category>.json` document, facts dropped: the pane draws verdict, size, age and evidence. */
+/** Rows of a `<category>.json` document. Facts are dropped except the delete proof and a plan's largest
+ * sub-folders, which the pane draws; the rest would only fill the store. */
 export function rowsFromDoc(text: string): { rows: ScanRow[]; generatedAt: number | null; note: string | null } {
   try {
     const doc = JSON.parse(text)
-    const rows: ScanRow[] = (Array.isArray(doc.items) ? doc.items : []).map((item: ScanRow) => ({ ...item, facts: {} }))
+    const rows: ScanRow[] = (Array.isArray(doc.items) ? doc.items : []).map((item: ScanRow) => ({ ...item, facts: keptFacts(item.facts) }))
     const errors = [doc.error, ...(doc.repos ?? []).map((r: any) => r.error ?? r.gh_error)].filter(Boolean)
     return { rows, generatedAt: typeof doc.generated_at === 'number' ? doc.generated_at : null, note: errors.length ? errors.join('; ') : null }
   } catch {
     return { rows: [], generatedAt: null, note: 'scan output unreadable' }
   }
+}
+
+function keptFacts(facts: Record<string, unknown> | undefined): Record<string, unknown> {
+  const kept: Record<string, unknown> = {}
+  if (facts?.proof) kept.proof = facts.proof
+  if (Array.isArray(facts?.largest)) kept.largest = facts.largest
+  return kept
 }
 
 export function scanCategories(settings: DashboardSettings): ScanCategory[] {

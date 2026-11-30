@@ -20,6 +20,17 @@ export type ScanRow = {
   facts: Record<string, unknown>
 }
 
+// The delete proof a worktree or local-branch row carries (scanners/cleanup_scan/proof.py `summary`).
+export type Unproven = { check: string; reason: string; path?: string; sha?: string; subject?: string; files?: string[] }
+export type Proof = { verdict: 'prune' | 'flag'; proofs: string[]; unproven: Unproven[]; unproven_count: number }
+
+// One item of `cleanup_scan remove --items`: a scan row's identity plus, for a flagged item, the typed name.
+export type DeleteItem = { id: string; category: Category; name: string; path: string | null; repo: string | null; branch: string | null; sub?: string; confirm?: string }
+export type DeleteResult = { id: string; status: 'REMOVED' | 'SKIPPED'; reason: string; branch?: string | null; backup?: string | null }
+
+// A delete waiting on the confirm step. `flagged` items go one at a time and need `name` typed.
+export type Pending = { items: DeleteItem[]; sizeKb: number; flagged: boolean; unproven: Unproven[] }
+
 export type ScanState =
   | { kind: 'idle' }
   | { kind: 'done'; finishedAt: number }
@@ -53,6 +64,11 @@ export type View = {
   discovered: string[]
   isFinding: boolean
   findNote: string | null
+  checked: string[]
+  pending: Pending | null
+  results: Record<string, DeleteResult>
+  isDeleting: boolean
+  deleteNote: string | null
 }
 
 declare module 'claude-code' {

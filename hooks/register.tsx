@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
-import type { Category, ScanCategory, Scans, DashboardSettings, View } from '../types'
+import type { Category, DeleteResult, Pending, ScanCategory, Scans, DashboardSettings, View } from '../types'
+import { applyResults } from './confirm'
 import { rowsFromDoc, scanCategories, scanState } from './scan-runner'
 import type { DoneMarker, ProgressFile } from './scan-runner'
 import { DEFAULT_SETTINGS, configFromSettings, drawSettings, parseFoundRepos, settingsFromConfig } from './settings'
@@ -15,19 +16,24 @@ const FRESH_MS = 60_000
 const SCAN_CATEGORIES: ScanCategory[] = ['worktrees', 'branches', 'plans', 'tmux']
 const per = <T,>(value: () => T) => Object.fromEntries(SCAN_CATEGORIES.map(c => [c, value()])) as Record<ScanCategory, T>
 const EMPTY_SCANS: Scans = { rows: per(() => []), states: per(() => ({ kind: 'idle' as const })), seen: per(() => null), generatedAt: per(() => null), notes: per(() => null) }
-const DEFAULT_VIEW: View = { tab: 'worktrees', isSettings: false, discovered: [], isFinding: false, findNote: null }
+const DEFAULT_VIEW: View = { tab: 'worktrees', isSettings: false, discovered: [], isFinding: false, findNote: null,
+  checked: [], pending: null, results: {}, isDeleting: false, deleteNote: null }
+// Deletes re-prove each item (a fetch per repo) and a tmux kill waits out a CPU sample: the ten-minute cap $.process.run allows.
+const DELETE_TIMEOUT_MS = 10 * 60_000
 
 // Change a tag when that value's shape changes: it declines what an earlier version stored.
 const scans = atom({ plugin: 'cleanup-dashboard', key: 'scans' } as const, EMPTY_SCANS, { shape: 'scans-1' })
 const settingsAtom = atom({ plugin: 'cleanup-dashboard', key: 'settings' } as const, DEFAULT_SETTINGS, { shape: 'settings-1' })
-const view = atom({ plugin: 'cleanup-dashboard', key: 'view' } as const, DEFAULT_VIEW, { shape: 'view-1' })
+const view = atom({ plugin: 'cleanup-dashboard', key: 'view' } as const, DEFAULT_VIEW, { shape: 'view-2' })
 
 let home = ''
+let sessionCwd = ''
+let isDeleting = false
 let isPolling = false
 
-async function run($: Engine, argv: string[], cwd?: string) {
+async function run($: Engine, argv: string[], cwd?: string, timeoutMs = 20_000) {
   try {
-    return await $.process.run(argv, { timeoutMs: 20_000, ...(cwd ? { cwd } : {}) })
+    return await $.process.run(argv, { timeoutMs, ...(cwd ? { cwd } : {}) })
   } catch {
     return { exitCode: 1, stdout: '', stderr: '' }
   }
@@ -129,6 +135,46 @@ async function poll($: Engine) {
   }
 }
 
+async function runDelete($: Engine, typed?: string) {
+  const pending = (await read($, view)).pending
+  if (!pending || isDeleting) return
+  if (pending.flagged && typed !== pending.items[0]?.name) {
+    await update($, view, v => ({ ...v, deleteNote: `Type ${pending.items[0]?.name} exactly to delete it.` }))
+    return
+  }
+  isDeleting = true
+  await update($, view, v => ({ ...v, isDeleting: true, deleteNote: null }))
+  try {
+    await ensureHome($)
+    const items = pending.items.map(i => (pending.flagged ? { ...i, confirm: typed } : i))
+    const file = `${outDir()}/remove-${await $.clock.now()}.json`
+    await writeAtomic($, file, JSON.stringify(items))
+    const argv = ['python3', '-m', 'cleanup_scan', 'remove', '--config', configPath(), '--items', file, '--out', outDir(),
+      ...(sessionCwd ? ['--session-cwd', sessionCwd] : [])]
+    const done = await run($, argv, scannersDir($), DELETE_TIMEOUT_MS)
+    await run($, ['rm', '-f', file])
+    let results: DeleteResult[] | null = null
+    try {
+      results = JSON.parse(done.stdout).results
+    } catch {
+      results = null
+    }
+    if (!results) {
+      await update($, view, v => ({ ...v, isDeleting: false, pending: null, deleteNote: `Delete stopped before it reported; what it did is in the recovery log: ${(done.stderr || done.stdout).trim().split('\n').pop() ?? ''}` }))
+      return
+    }
+    const names = new Map(pending.items.map(i => [i.id, i.sub ? `${i.name}/${i.sub}` : i.name]))
+    await update($, scans, s => applyResults(s, pending, results!))
+    await update($, view, v => ({
+      ...v, isDeleting: false, pending: null, checked: v.checked.filter(id => !results!.some(r => r.id === id)),
+      results: { ...v.results, ...Object.fromEntries(results!.filter(r => r.status === 'SKIPPED').map(r => [r.id, r])) },
+      deleteNote: results!.map(r => `${r.status === 'REMOVED' ? 'removed' : 'skipped'} ${names.get(r.id) ?? r.id}: ${r.reason}${r.branch ? ` (${r.branch})` : ''}`).join('\n'),
+    }))
+  } finally {
+    isDeleting = false
+  }
+}
+
 async function findRepos($: Engine) {
   const settings = await read($, settingsAtom)
   if (settings.searchRoots.length === 0) {
@@ -146,6 +192,7 @@ async function findRepos($: Engine) {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'cleanup', description: 'Show worktrees, plan folders, branches and tmux sessions with prune / flag / keep verdicts' })
+    sessionCwd = e.cwd
     await ensureHome($)
     await loadSettings($)
     $.clock.every(POLL_MS, () => void poll($))
@@ -177,6 +224,10 @@ export const register: Register = on => {
       tab: (c: Category) => update($, view, old => ({ ...old, tab: c })),
       refresh: () => startScans($, true),
       settings: () => update($, view, old => ({ ...old, isSettings: true })),
+      check: (id: string) => update($, view, old => ({ ...old, checked: old.checked.includes(id) ? old.checked.filter(x => x !== id) : [...old.checked, id] })),
+      ask: (p: Pending) => update($, view, old => ({ ...old, pending: p, deleteNote: null })),
+      confirm: (typed?: string) => runDelete($, typed),
+      cancel: () => update($, view, old => ({ ...old, pending: null, deleteNote: null })),
     })
   })
 }
