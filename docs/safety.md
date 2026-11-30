@@ -84,7 +84,7 @@ show-only.
 
 0. **One at a time per repo**: a delete holds an exclusive lock for its whole run on
    `cleanup-dashboard-remove.lock` in the common git folder of every repo it touches (and on
-   `.cleanup-dashboard-remove.lock` in the plan root for plan folders), taken in sorted order. The lock is on the
+   a per-user lock under `~/Library/Application Support/cleanup-dashboard/locks/`, keyed by the plan root's real path, for plan folders), taken in sorted order. The lock is on the
    repo, not the state folder, so two deletes with different state folders still wait for each other. A second
    delete waits up to 30 seconds, then reports every item SKIPPED "another delete is running". (Two at once could
    each count the other's worktree as the surviving copy of the same file.) A state folder that cannot be made

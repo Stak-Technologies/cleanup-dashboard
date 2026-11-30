@@ -118,3 +118,13 @@ def test_it04_m3_sub_folder_refused_while_its_tmux_lane_is_live(tmp_path, monkey
         import shutil
         shutil.rmtree(sock, ignore_errors=True)
     assert out["status"] == "SKIPPED" and "tmux lane still running" in out["reason"] and (p / "sessions/big-run").exists()
+
+
+def test_plan_root_lock_is_outside_the_plan_root_and_keyed_by_its_real_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    root = tmp_path / "Plans"
+    root.mkdir()
+    lock = delete._plan_root_lock(str(root))
+    assert not lock.startswith(str(root))
+    assert lock == delete._plan_root_lock(str(tmp_path / "plans" / ".." / "Plans"))
+    assert Path(lock).parent.is_dir()

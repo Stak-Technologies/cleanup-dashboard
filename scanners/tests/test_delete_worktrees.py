@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tarfile
 
+import pytest
 
 import proof_fixtures as pf
 from conftest import write_config
@@ -450,4 +451,17 @@ def test_it08_a_state_folder_that_cannot_be_made_skips_every_item(tmp_path):
     (tmp_path / "a-file").write_text("not a folder\n")
     results = delete.remove(cfg, [item(p)], tmp_path / "out", tmp_path / "a-file/state")
     assert [r["status"] for r in results] == ["SKIPPED"] and "state folder" in results[0]["reason"], results
+    assert p.is_dir()
+
+
+def test_lock_lookup_fails_closed_when_a_repo_git_folder_cannot_be_found(tmp_path, monkeypatch):
+    f, p, cfg = setup(tmp_path)
+    item = {"id": str(p), "category": "worktrees", "path": str(p)}
+    assert delete._lock_files(cfg, [item])
+    real_git = delete.git
+    monkeypatch.setattr(delete, "git", lambda cwd, *a: (128, "", "fatal") if "--git-common-dir" in a else real_git(cwd, *a))
+    with pytest.raises(OSError):
+        delete._lock_files(cfg, [item])
+    results = delete.remove(cfg, [item], out_dir=str(tmp_path / "out"), state_dir=str(tmp_path / "state"))
+    assert [r["status"] for r in results] == ["SKIPPED"] and "git folder" in results[0]["reason"]
     assert p.is_dir()

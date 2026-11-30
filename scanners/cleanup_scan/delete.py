@@ -5,6 +5,7 @@ backup. The legacy review-markdown remover (legacy_remove.py) is a separate path
 import contextlib
 import datetime
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -402,7 +403,11 @@ def remove(config, items, out_dir, state_dir, session_cwd=None, lock_wait_secs=L
         return skip_all(f"the state folder {state_dir} could not be made: {err}")
     with contextlib.ExitStack() as held:
         deadline = time.monotonic() + lock_wait_secs
-        for path in _lock_files(config, items):
+        try:
+            lock_paths = _lock_files(config, items)
+        except OSError as err:
+            return skip_all(str(err))
+        for path in lock_paths:
             try:
                 lock = held.enter_context(open(path, "w"))
             except OSError as err:
@@ -429,11 +434,20 @@ def _lock_files(config, items):
             c = proof.repo_for(config, target, owners)
             if c and os.path.isdir(c["path"]):
                 rc, common, _ = git(c["path"], "rev-parse", "--path-format=absolute", "--git-common-dir")
-                if rc == 0:
-                    paths.add(os.path.join(common.strip(), "cleanup-dashboard-remove.lock"))
+                if rc != 0:
+                    raise OSError(f"could not find the git folder of {c['path']} to lock it")
+                paths.add(os.path.join(common.strip(), "cleanup-dashboard-remove.lock"))
         elif category == "plans" and config.get("plan_root") and os.path.isdir(config["plan_root"]):
-            paths.add(os.path.join(config["plan_root"], ".cleanup-dashboard-remove.lock"))
+            paths.add(_plan_root_lock(config["plan_root"]))
     return sorted(paths)
+
+
+def _plan_root_lock(plan_root):
+    # Not in the plan root (loose files are not allowed there) and not under ~/Library/Caches, which the system
+    # may purge while a lock is held.
+    lock_dir = os.path.expanduser("~/Library/Application Support/cleanup-dashboard/locks")
+    os.makedirs(lock_dir, mode=0o700, exist_ok=True)
+    return os.path.join(lock_dir, "plans-" + hashlib.sha256(norm(plan_root).encode()).hexdigest()[:16] + ".lock")
 
 
 def _remove_locked(config, items, out_dir, state_dir, session_cwd):

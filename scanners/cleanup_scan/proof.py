@@ -28,7 +28,7 @@ LISTED_MAX = 50
 # worktree is flagged as bulk local data instead of compared file by file (model-review-checks 3.14).
 BULK_FILES = 20_000
 # Part of every scan's proof fingerprint, so a cached proof made under older rules is never shown again.
-PROOF_RULES = 2
+PROOF_RULES = 3
 
 
 def git(cwd, *args, text=True, input=None):
