@@ -42,7 +42,8 @@ under a folder named in `PROOF_NOISE` passes:
 Names that sometimes hold hand-made files (`.claude`, `playwright`, `build`, `dist`, `.cache`,
 `smoke-screenshots`, ...) are deliberately not on it. Any other ignored file needs a byte-identical copy at
 the same path in another checkout of the repo that is not being deleted in the same batch; a copy counts only
-if it is a regular file (not a symlink) whose real path is outside every item in the batch. A nested git
+if it is a regular file (not a symlink) whose real path is outside every item in the batch. More than 20,000 such
+files (an Android `build/` folder, say) is flag "bulk local data" without comparing them one by one. A nested git
 repository or submodule is flag. A symlink in the item passes (deleting a link leaves its target). A symlink
 *into* the item from another checkout (top two folder levels of every checkout are looked at) is flag.
 
