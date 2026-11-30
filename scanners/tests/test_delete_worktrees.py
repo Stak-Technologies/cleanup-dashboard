@@ -259,7 +259,8 @@ def test_never_force_twice_and_never_branch_D():
 def test_safe02_dl1_entries_named_git_below_the_root_are_never_removed(tmp_path):
     import test_proof as tp
     for case in (tp.dotgit_folder_inside_a_tracked_folder, tp.nested_repo_inside_a_tracked_path,
-                 tp.nested_repo_inside_a_noise_folder):
+                 tp.nested_repo_inside_a_noise_folder, tp.dotgit_folder_in_other_case,
+                 tp.untracked_repo_whose_git_folder_is_renamed_in_other_case):
         f = pf.base_repo(tmp_path / case.__name__ / "r")
         target, _ = case(f)
         cfg = load_config(pf.config([f], tmp_path / case.__name__))
@@ -405,3 +406,48 @@ def test_it08_unmerged_stage_blobs_are_in_the_backup(tmp_path):
     with tarfile.open(tmp_path / "state" / out["backup"] / "files.tar") as tar:
         blobs = {tar.extractfile(m).read() for m in tar.getmembers() if m.name.startswith("index/")}
     assert {b"stashed edit\n", b"committed edit\n", b"a\n"} <= blobs, blobs
+
+
+# --- red-team round 2 --------------------------------------------------------------------------------------
+
+def test_rt06_dl6_concurrent_removes_with_different_state_folders_never_both_count_each_other(tmp_path):
+    scanners = str(jobs.Path(jobs.__file__).parent.parent)
+    for run in range(10):
+        root = tmp_path / f"run{run}"
+        f = pf.base_repo(root / "r")
+        x, y = pf.worktree(f, "x"), pf.worktree(f, "y")
+        for w in (x, y):
+            (w / ".env").write_text("SECRET=only-in-these-two-worktrees\n")
+        cfg_path = pf.config([f], root)
+        procs = []
+        for w in (x, y):
+            items = root / f"items-{w.name}.json"
+            items.write_text(json.dumps([item(w)]))
+            procs.append(subprocess.Popen([sys.executable, "-m", "cleanup_scan", "remove", "--config", str(cfg_path),
+                                           "--items", str(items), "--out", str(root / f"out-{w.name}"), "--state",
+                                           str(root / f"state-{w.name}")], cwd=scanners, stdout=subprocess.PIPE, text=True))
+        statuses = [json.loads(proc.communicate()[0])["results"][0]["status"] for proc in procs]
+        assert statuses != ["REMOVED", "REMOVED"], (run, statuses)
+        assert (x / ".env").exists() or (y / ".env").exists(), run
+
+
+def test_it08_m1_a_listed_file_changed_after_review_is_skipped(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    (p / ".env").write_text("K=1\n")
+    (p / "notes.txt").write_text("v1\n")
+    seen = reviewed(cfg, tmp_path, p)
+    import time
+    time.sleep(0.01)
+    (p / ".env").write_text("K=2, a new secret\n")
+    (p / "notes.txt").write_text("v2 with more work\n")
+    [out] = delete.remove(cfg, [seen], tmp_path / "out", tmp_path / "state")
+    assert out["status"] == "SKIPPED" and "changed since you reviewed it" in out["reason"], out
+    assert (p / ".env").read_text() == "K=2, a new secret\n"
+
+
+def test_it08_a_state_folder_that_cannot_be_made_skips_every_item(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    (tmp_path / "a-file").write_text("not a folder\n")
+    results = delete.remove(cfg, [item(p)], tmp_path / "out", tmp_path / "a-file/state")
+    assert [r["status"] for r in results] == ["SKIPPED"] and "state folder" in results[0]["reason"], results
+    assert p.is_dir()

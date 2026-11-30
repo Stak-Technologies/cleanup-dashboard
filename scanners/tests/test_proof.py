@@ -406,6 +406,27 @@ def merge_commit_ahead_with_no_change(f):
     return wt_target(p), "A"
 
 
+# --- red-team round 2 (DL-5): on a case-insensitive disk git hides .GIT and .Git as well -----------------
+
+def dotgit_folder_in_other_case(f):
+    pf.land_on_staging(f, {"src/app.py": "print(1)\n"}, "src")
+    p = pf.worktree(f, "x")
+    (p / "src/.GIT").mkdir()
+    (p / "src/.GIT/notes.txt").write_text("design notes, only copy\n")
+    assert git(p, "status", "--porcelain", "-uall", "--ignored") == ""
+    return wt_target(p), "D"
+
+
+def untracked_repo_whose_git_folder_is_renamed_in_other_case(f):
+    """Regression from the round-1 walk: git shows it as `?? tools/inner/`, and that record must still flag."""
+    p = pf.worktree(f, "x")
+    git(p, "init", "-q", "tools/inner")
+    commit(p / "tools/inner", "i.txt", "inner work, never pushed\n", "inner")
+    (p / "tools/inner/.git").rename(p / "tools/inner/.Git")
+    assert "?? tools/inner/" in git(p, "status", "--porcelain", "-uall")
+    return wt_target(p), "D"
+
+
 def pf_git_env():
     from fixtures import GIT_ENV
     return GIT_ENV
@@ -423,7 +444,8 @@ CASES = [unmerged_commit, commit_after_pr_merge, pr_merged_into_plan_branch_at_t
          canonical_checkout, fetch_failure, detached_pushed_but_unmerged, local_branch_unmerged,
          dotgit_folder_inside_a_tracked_folder, nested_repo_inside_a_tracked_path, nested_repo_inside_a_noise_folder,
          work_committed_then_reverted, ours_merge_of_a_deleted_side_branch, local_branch_committed_then_reverted,
-         local_branch_ours_merge, squash_of_two_commits_with_no_merged_pr, merge_commit_ahead_with_no_change]
+         local_branch_ours_merge, squash_of_two_commits_with_no_merged_pr, merge_commit_ahead_with_no_change,
+         dotgit_folder_in_other_case, untracked_repo_whose_git_folder_is_renamed_in_other_case]
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c.__name__ for c in CASES])

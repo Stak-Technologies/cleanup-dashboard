@@ -2,6 +2,7 @@
 pinned right before acting; anything that disagrees is SKIPPED with the reason. Branches go by compare-and-delete
 on the proven sha. Plan folders go to the macOS Trash. Flagged items go one at a time, after a typed confirm and a
 backup. The legacy review-markdown remover (legacy_remove.py) is a separate path and is never called from here."""
+import contextlib
 import datetime
 import fcntl
 import io
@@ -390,21 +391,49 @@ def kill_tmux(config, item, rows, state_dir, alone):
 # --- entry -----------------------------------------------------------------------------------------------
 
 def remove(config, items, out_dir, state_dir, session_cwd=None, lock_wait_secs=LOCK_WAIT_SECS):
-    """Per item, in order: {id, status: REMOVED | SKIPPED, reason, ...}. One remove runs at a time per state folder:
-    two at once would each count the other's worktree as the surviving copy of a file (red-team DL-3)."""
-    _private_dir(state_dir)
-    with open(Path(state_dir) / "remove.lock", "w") as lock:
+    """Per item, in order: {id, status: REMOVED | SKIPPED, reason, ...}. Two removes at once would each count the
+    other's worktree as the surviving copy of a file (red-team DL-3, DL-6), so a remove holds a lock on every repo
+    (and plan root) it touches, whatever state folder each one uses."""
+    def skip_all(reason):
+        return [{"id": i.get("id"), "category": i.get("category"), "status": "SKIPPED", "reason": reason} for i in items]
+    try:
+        _private_dir(state_dir)
+    except OSError as err:
+        return skip_all(f"the state folder {state_dir} could not be made: {err}")
+    with contextlib.ExitStack() as held:
         deadline = time.monotonic() + lock_wait_secs
-        while True:
+        for path in _lock_files(config, items):
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() > deadline:
-                    return [{"id": i.get("id"), "category": i.get("category"), "status": "SKIPPED",
-                             "reason": "another delete is running; try again when it finishes"} for i in items]
-                time.sleep(0.2)
+                lock = held.enter_context(open(path, "w"))
+            except OSError as err:
+                return skip_all(f"could not open the delete lock {path}: {err}")
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > deadline:
+                        return skip_all("another delete is running; try again when it finishes")
+                    time.sleep(0.2)
         return _remove_locked(config, items, out_dir, state_dir, session_cwd)
+
+
+def _lock_files(config, items):
+    """One lock file per repo (in its common git dir) and per plan root the items touch, sorted so two removes
+    always take them in the same order."""
+    paths, owners = set(), {}
+    for i in items:
+        category = i.get("category")
+        if category in ("worktrees", "local_branches"):
+            target = {"category": category, "path": i.get("path") or i.get("id"), "repo": i.get("repo") if category == "local_branches" else None}
+            c = proof.repo_for(config, target, owners)
+            if c and os.path.isdir(c["path"]):
+                rc, common, _ = git(c["path"], "rev-parse", "--path-format=absolute", "--git-common-dir")
+                if rc == 0:
+                    paths.add(os.path.join(common.strip(), "cleanup-dashboard-remove.lock"))
+        elif category == "plans" and config.get("plan_root") and os.path.isdir(config["plan_root"]):
+            paths.add(os.path.join(config["plan_root"], ".cleanup-dashboard-remove.lock"))
+    return sorted(paths)
 
 
 def _remove_locked(config, items, out_dir, state_dir, session_cwd):

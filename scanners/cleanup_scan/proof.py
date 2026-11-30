@@ -48,6 +48,11 @@ def inside(path, root):
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
+def is_dotgit(name):
+    """On a case-insensitive disk git treats .GIT and .Git as .git, and hides them the same way."""
+    return name.casefold() == ".git"
+
+
 def under_noise(rel):
     return any(part in PROOF_NOISE for part in Path(rel).parts)
 
@@ -231,6 +236,11 @@ def _stat(full):
         return None
 
 
+def _stat_id(full):
+    """Size and mtime: enough to tell that a listed file changed after it was reviewed, without hashing it."""
+    return ":".join(map(str, (_stat(full) or [])[:2]))
+
+
 def _hash_files(path, rels):
     if not rels:
         return {}
@@ -251,22 +261,22 @@ def _walk_ignored(root, rel_dir):
     files = []
     for dirpath, dirnames, filenames in os.walk(os.path.join(root, rel_dir)):
         rel_base = os.path.relpath(dirpath, root)
-        dirnames[:] = [d for d in dirnames if d != ".git" and not under_noise(os.path.join(rel_base, d))]
-        files += [os.path.join(rel_base, name) for name in filenames if name != ".git"]
+        dirnames[:] = [d for d in dirnames if not is_dotgit(d) and not under_noise(os.path.join(rel_base, d))]
+        files += [os.path.join(rel_base, name) for name in filenames if not is_dotgit(name)]
     return files
 
 
 def _nested_git(root):
     """({folder: stat of its .git}, unreadable folders) for every folder below `root` that holds an entry named
-    `.git`: a nested repo, a submodule checkout, or a plain folder of that name. git never lists such entries, so
+    `.git` (in any case): a nested repo, a submodule checkout, or a plain folder of that name. git never lists such entries, so
     only a walk of the whole tree sees them, noise folders included (a clone under .venv/ can hold unpushed
     commits). Links are not followed."""
     found, unreadable = {}, []
     for dirpath, dirnames, filenames in os.walk(root, onerror=lambda err: unreadable.append(err.filename)):
-        if dirpath != root and (".git" in dirnames or ".git" in filenames):
-            found[os.path.relpath(dirpath, root)] = _stat(os.path.join(dirpath, ".git"))
-        if ".git" in dirnames:
-            dirnames.remove(".git")
+        hits = [name for name in dirnames + filenames if is_dotgit(name)]
+        if dirpath != root and hits:
+            found[os.path.relpath(dirpath, root)] = _stat(os.path.join(dirpath, hits[0]))
+        dirnames[:] = [d for d in dirnames if not is_dotgit(d)]
     return found, [os.path.relpath(u, root) for u in unreadable if u]
 
 
@@ -291,7 +301,7 @@ def inventory(path):
     inv = {"flags": flags, "recs": [rec for _, rec, _ in recs], "index": index, "changed": set(), "unmerged": [],
            "submodules": sorted(rel for rel, es in index.items() if any(m == "160000" for m, _, _ in es)),
            "untracked": [], "candidates": []}
-    ignored_dirs = []
+    ignored_dirs, status_nested = [], []
     for kind, rec, orig in recs:
         if kind in "12":
             fields = rec.split(" ", 8 if kind == "1" else 9)
@@ -300,7 +310,9 @@ def inventory(path):
                 inv["changed"].add(orig)
         elif kind == "u":
             inv["unmerged"].append(rec.split(" ", 10)[-1])
-        elif kind == "?" and not rec.endswith("/"):
+        elif kind == "?" and rec.endswith("/"):
+            status_nested.append(rec[2:].rstrip("/"))
+        elif kind == "?":
             inv["untracked"].append(rec[2:])
         elif kind == "!":
             rel = rec[2:]
@@ -313,6 +325,9 @@ def inventory(path):
             continue
         inv["candidates"] += _walk_ignored(path, rel)
     nested, inv["unreadable"] = _nested_git(path)
+    # With -uall git shows a folder (trailing /) only when it treats it as a repository of its own.
+    for rel in status_nested:
+        nested.setdefault(rel, _stat(os.path.join(path, rel)))
     inv["nested"] = {rel: st for rel, st in nested.items() if rel not in inv["submodules"]}
     return inv, None
 
@@ -329,10 +344,11 @@ def check_files(r, path, inv, batch_roots, other_checkouts):
     """(proof lines, unproven list) for checks B, C and D."""
     unproven = [{"check": "B", "path": rel, "reason": f"{why} bit set: git hides edits to it"} for rel, why in inv["flags"]]
     unproven += [{"check": "B", "path": rel, "reason": "unmerged (conflict) entry",
-                  "stage_blobs": {stage: sha for _, sha, stage in inv["index"].get(rel, [])}} for rel in inv["unmerged"]]
+                  "stage_blobs": {stage: sha for _, sha, stage in inv["index"].get(rel, [])},
+                  "content": _stat_id(os.path.join(path, rel))} for rel in inv["unmerged"]]
     unproven += [{"check": "D", "path": rel, "reason": "submodule: its own repo"} for rel in inv["submodules"]]
-    unproven += [{"check": "D", "path": rel, "reason": "nested git repository (or a folder named .git)"}
-                 for rel in inv["nested"]]
+    unproven += [{"check": "D", "path": rel, "reason": "nested git repository (or a folder named .git)",
+                  "content": ":".join(map(str, st or []))} for rel, st in inv["nested"].items()]
     unproven += [{"check": "D", "path": rel, "reason": "folder could not be read"} for rel in inv["unreadable"]]
     where = " or ".join(r.refs) or "origin"
     changed, untracked = sorted(inv["changed"]), inv["untracked"]
@@ -356,14 +372,15 @@ def check_files(r, path, inv, batch_roots, other_checkouts):
         if not idx_ok or not wt_ok:
             side = "index and working copy" if not idx_ok and not wt_ok else "index" if not idx_ok else "working copy"
             what = "deleted, but" if wt == (None, None) else "changed;"
-            unproven.append({"check": "B", "path": rel, "index_blob": idx[1],
+            unproven.append({"check": "B", "path": rel, "index_blob": idx[1], "content": f"{idx[1]}:{wt[1]}",
                              "reason": f"{what} {side} not the same as {where}"})
     for rel in untracked:
         full = os.path.join(path, rel)
         if os.path.islink(full):
             continue
         if not r.in_integration(rel, _mode(full), hashes.get(rel) or "?"):
-            unproven.append({"check": "C", "path": rel, "reason": f"untracked file not in {where}"})
+            unproven.append({"check": "C", "path": rel, "content": hashes.get(rel),
+                             "reason": f"untracked file not in {where}"})
     bulk = len(inv["candidates"]) > BULK_FILES
     if bulk:
         # hard: nothing lists these files one by one, so a backup of them could not be promised.
@@ -375,7 +392,8 @@ def check_files(r, path, inv, batch_roots, other_checkouts):
         if os.path.islink(full):
             continue
         if not surviving_copy(full, rel, batch_roots, other_checkouts):
-            unproven.append({"check": "D", "path": rel, "reason": "unique data file: no identical copy in a checkout that stays"})
+            unproven.append({"check": "D", "path": rel, "content": _stat_id(full),
+                             "reason": "unique data file: no identical copy in a checkout that stays"})
     failed = {u["check"] for u in unproven}
     proofs = []
     if "B" not in failed:
@@ -483,7 +501,7 @@ def _links_in(checkout):
         return found
     for entry in level1:
         entries = [entry]
-        if entry.is_dir(follow_symlinks=False) and entry.name != ".git":
+        if entry.is_dir(follow_symlinks=False) and not is_dotgit(entry.name):
             try:
                 entries += list(os.scandir(entry.path))
             except OSError:
@@ -671,9 +689,11 @@ def prove(config, targets, out_dir, session_cwd=None, fetch_fresh_secs=FETCH_FRE
 
 
 def unproven_key(u):
-    """What identifies one unproven thing across a scan and a later re-proof: its commit or path, else its reason.
+    """What identifies one unproven thing across a scan and a later re-proof: its commit or path, else its reason,
+    plus its content identity (blobs, or size and mtime), so a listed file edited after review no longer matches.
     A fetch failure's wording differs between a scan (ls-remote) and a delete (fetch), so only its check counts."""
-    return [u["check"], u.get("sha") or u.get("path") or ("" if u["check"] == "fetch" else u["reason"])]
+    return [u["check"], u.get("sha") or u.get("path") or ("" if u["check"] == "fetch" else u["reason"]),
+            u.get("content") or ""]
 
 
 def unproven_digest(unproven):
@@ -685,4 +705,5 @@ def summary(result, limit=LISTED_MAX):
     (a flagged delete must match what the pane showed, including the part past the cap)."""
     return {"verdict": result["verdict"], "proofs": result.get("proofs", []),
             "unproven": result["unproven"][:limit], "unproven_count": len(result["unproven"]),
+            "file_count": sum(1 for u in result["unproven"] if u.get("path") and not os.path.isabs(u["path"])),
             "digest": unproven_digest(result["unproven"])}
