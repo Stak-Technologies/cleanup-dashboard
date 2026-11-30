@@ -1,0 +1,12 @@
+{
+  "name": "cleanup-dashboard",
+  "owner": {
+    "name": "<owner>"
+  },
+  "plugins": [
+    {
+      "name": "cleanup-dashboard",
+      "source": "./"
+    }
+  ]
+}
