@@ -21,15 +21,16 @@ export type ScanRow = {
 }
 
 // The delete proof a worktree or local-branch row carries (scanners/cleanup_scan/proof.py `summary`).
-export type Unproven = { check: string; reason: string; path?: string; sha?: string; subject?: string; files?: string[] }
-export type Proof = { verdict: 'prune' | 'flag'; proofs: string[]; unproven: Unproven[]; unproven_count: number }
+export type Unproven = { check: string; reason: string; path?: string; sha?: string; subject?: string; files?: string[]; hard?: boolean }
+export type Proof = { verdict: 'prune' | 'flag'; proofs: string[]; unproven: Unproven[]; unproven_count: number; digest?: string }
 
-// One item of `cleanup_scan remove --items`: a scan row's identity plus, for a flagged item, the typed name.
-export type DeleteItem = { id: string; category: Category; name: string; path: string | null; repo: string | null; branch: string | null; sub?: string; confirm?: string }
+// One item of `cleanup_scan remove --items`: a scan row's identity plus, for a flagged item, the typed name and the
+// unproven list (and its digest) the user confirmed on; the backend skips it if the fresh list holds anything else.
+export type DeleteItem = { id: string; category: Category; name: string; path: string | null; repo: string | null; branch: string | null; sub?: string; confirm?: string; unproven?: Unproven[]; unproven_digest?: string | null }
 export type DeleteResult = { id: string; status: 'REMOVED' | 'SKIPPED'; reason: string; branch?: string | null; backup?: string | null }
 
 // A delete waiting on the confirm step. `flagged` items go one at a time and need `name` typed.
-export type Pending = { items: DeleteItem[]; sizeKb: number; flagged: boolean; unproven: Unproven[] }
+export type Pending = { items: DeleteItem[]; sizeKb: number; flagged: boolean; unproven: Unproven[]; unprovenDigest?: string | null }
 
 export type ScanState =
   | { kind: 'idle' }

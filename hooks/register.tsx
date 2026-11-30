@@ -146,7 +146,7 @@ async function runDelete($: Engine, typed?: string) {
   await update($, view, v => ({ ...v, isDeleting: true, deleteNote: null }))
   try {
     await ensureHome($)
-    const items = pending.items.map(i => (pending.flagged ? { ...i, confirm: typed } : i))
+    const items = pending.items.map(i => (pending.flagged ? { ...i, confirm: typed, unproven: pending.unproven, unproven_digest: pending.unprovenDigest ?? null } : i))
     const file = `${outDir()}/remove-${await $.clock.now()}.json`
     await writeAtomic($, file, JSON.stringify(items))
     const argv = ['python3', '-m', 'cleanup_scan', 'remove', '--config', configPath(), '--items', file, '--out', outDir(),

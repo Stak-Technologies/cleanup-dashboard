@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { CONFIG, PANE, host, row, scanFiles } from './harness'
 
-const proof = (verdict: 'prune' | 'flag', unproven: unknown[] = []) => ({ proof: { verdict, proofs: verdict === 'prune' ? ['A: tip is an ancestor of origin/staging'] : [], unproven, unproven_count: unproven.length } })
+const proof = (verdict: 'prune' | 'flag', unproven: unknown[] = []) => ({ proof: { verdict, proofs: verdict === 'prune' ? ['A: tip is an ancestor of origin/staging'] : [], unproven, unproven_count: unproven.length, digest: `digest-${unproven.length}` } })
 const withProof = (r: any, facts: any) => ({ ...r, facts })
 
 const ITEMS = {
@@ -11,6 +11,8 @@ const ITEMS = {
     withProof(row('worktrees', 'app-b', 'prune', 2048, 'merged'), proof('prune')),
     withProof(row('worktrees', 'app-c', 'prune', 4096, 'merged'), proof('prune')),
     withProof(row('worktrees', 'app-legacy-prune', 'prune', 512, 'legacy says prune'), proof('flag', [{ check: 'D', path: 'local.db', reason: 'unique data file' }])),
+    withProof(row('worktrees', 'app-commits-only', 'flag', 256, 'unmerged'), proof('flag', [{ check: 'A', sha: 'abcdef1234', subject: 'wip', files: ['x.py'], reason: 'commit not on origin/staging' }])),
+    withProof(row('worktrees', 'app-bulk', 'flag', 128, 'big'), proof('flag', [{ check: 'D', reason: 'bulk local data: 20001 ignored files; delete it by hand', hard: true }])),
   ],
   branches: [], plans: [withProof(row('plans', 'p1', 'keep', 9000, 'worktree still exists', null), { largest: [{ path: 'sessions/big', size_kb: 8000 }] })], tmux: [],
 }
@@ -44,7 +46,7 @@ test('IT-07: a checked batch calls remove once with the checked ids, shows each 
   expect(calls[0]!.every((i: any) => i.confirm === undefined)).toBe(true)
   const remove = runs.find(r => r.includes('remove'))!
   expect(remove.slice(remove.indexOf('--session-cwd'))).toEqual(['--session-cwd', '/work/here'])
-  expect(await names(ui)).toEqual(['app-c', 'app-b', 'app-legacy-prune'])
+  expect(await names(ui)).toEqual(['app-c', 'app-b', 'app-legacy-prune', 'app-commits-only', 'app-bulk'])
   expect(await ui.find({ type: 'Text', text: /skipped: files changed since the proof/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /removed app-a: proven \(branch f\/a deleted\)/ })).toBeDefined()
   expect(runs.filter(r => r.includes('start')).length).toBe(scansBefore)
@@ -65,12 +67,14 @@ test('a flagged row shows what is unproven, needs its name typed, and goes alone
   expect(await ui.find({ type: 'Text', text: /not proven: local.db: unique data file/ })).toBeDefined()
   await ui.press({ key: 'delete-worktrees:app-legacy-prune' } as any)
   expect(await ui.find({ type: 'Text', text: /purged after 30 days/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /a tar of the 1 listed file/ })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'confirm-delete' } as any)).toBeUndefined()
   await ui.input({ key: 'confirm-name', text: 'app-wrong' } as any)
   expect(calls.length).toBe(0)
   expect(await ui.find({ type: 'Text', text: /Type app-legacy-prune exactly/ })).toBeDefined()
   await ui.input({ key: 'confirm-name', text: 'app-legacy-prune' } as any)
-  expect(calls).toEqual([[{ id: 'worktrees:app-legacy-prune', category: 'worktrees', name: 'app-legacy-prune', path: null, repo: '/r/app', branch: null, confirm: 'app-legacy-prune' }]])
+  expect(calls).toEqual([[{ id: 'worktrees:app-legacy-prune', category: 'worktrees', name: 'app-legacy-prune', path: null, repo: '/r/app', branch: null, confirm: 'app-legacy-prune',
+    unproven: [{ check: 'D', path: 'local.db', reason: 'unique data file' }], unproven_digest: 'digest-1' }]])
   expect(await names(ui)).not.toContain('app-legacy-prune')
   await ui.unmount()
 })
@@ -88,5 +92,21 @@ test('a plan sub-folder goes to the Trash on its own; cancel sends nothing', asy
   expect(await names(ui)).toEqual(['p1'])
   expect(await ui.find({ type: 'Text', text: /^\s+sessions\/big ·/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /removed p1\/sessions\/big: moved to the Trash/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('DL-4: the dialog never promises a file backup it cannot make, and a hard-blocked row has no confirm', async ($, on) => {
+  const { ui, calls } = await open($, on, items => items.map(i => ({ id: i.id, status: 'REMOVED', reason: 'deleted after confirm' })))
+  await ui.press({ key: 'delete-worktrees:app-commits-only' } as any)
+  expect(await ui.find({ type: 'Text', text: /git bundle/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /tar of/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /No files are backed up/ })).toBeDefined()
+  await ui.press({ key: 'cancel-delete' } as any)
+  await ui.press({ key: 'delete-worktrees:app-bulk' } as any)
+  expect(await ui.find({ type: 'Text', text: /cannot be deleted from here/ })).toBeDefined()
+  expect(await ui.find({ type: 'Input', key: 'confirm-name' } as any)).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /backup is written/ })).toBeUndefined()
+  await ui.press({ key: 'cancel-delete' } as any)
+  expect(calls.length).toBe(0)
   await ui.unmount()
 })
