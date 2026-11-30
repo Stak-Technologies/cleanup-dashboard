@@ -601,6 +601,7 @@ def prove(config, targets, out_dir, session_cwd=None, fetch_fresh_secs=FETCH_FRE
         elif t.get("category") == "local_branches":
             results.append(prove_branch(r, t["branch"]))
         else:
+            r.worktrees = worktree_entries(r.path)  # a shared Repo outlives earlier deletes in the same call
             results.append(prove_worktree(r, env, t["path"], batch_roots))
     return results
 
