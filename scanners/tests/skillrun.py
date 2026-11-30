@@ -12,6 +12,7 @@ from pathlib import Path
 import fixtures
 
 PINNED_DATE = "2026-11-29"
+CANONICAL_SCANNERS = Path.home() / "Projects/cleanup-dashboard/scanners"
 SKILLS = Path(os.environ.get("CLEANUP_SKILLS_DIR") or Path.home() / ".claude/skills")
 
 
@@ -101,7 +102,8 @@ def tmux_env(tmp):
     (home / ".claude/sessions/lane1.md").write_text("checkpoint\n")
     sock = fixtures.short_tmux_dir()
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
-    env.update(HOME=str(home), TMUX_TMPDIR=str(sock))
+    # HOME is faked for the audit, so the skill cannot find the package by its default path.
+    env.update(HOME=str(home), TMUX_TMPDIR=str(sock), CLEANUP_SCAN_PATH=str(CANONICAL_SCANNERS))
     return env
 
 
