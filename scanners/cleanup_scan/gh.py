@@ -73,3 +73,12 @@ def by_head(prs):
         elif pr["state"] == "OPEN":
             out.setdefault(pr["headRefName"], {}).setdefault("open", pr)
     return out
+
+
+def prefetch(config, out_dir):
+    """Refresh every configured repo's list at once (each is one slow network call)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    repos = [r["path"] for r in config["repos"] if Path(r["path"]).is_dir()]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda repo: pr_list(repo, config["gh_command"], out_dir), repos))

@@ -46,13 +46,14 @@ class Cached:
     def __init__(self, path):
         self.path, self.old, self.new, self.reused, self.total = Path(path), load(path), {}, 0, 0
 
-    def get(self, key, fp, compute):
-        self.total += 1
+    def get(self, key, fp, compute, count=True):
+        """`count=False` keeps a helper entry (a verdict cached beside its item) out of the reuse stats."""
+        self.total += count
         if needs_rescan(self.old, key, fp):
             data = compute()
         else:
             data = self.old[key]["data"]
-            self.reused += 1
+            self.reused += count
         self.new[key] = {"fp": fp, "data": data}
         return data
 

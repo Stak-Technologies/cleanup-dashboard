@@ -313,6 +313,7 @@ def scan_category(config, out_dir, progress):
     cached = Cached(Path(out_dir) / "worktrees.cache.json")
     repos_out, items = [], []
     plan = [(r, worktree_list(r["path"])) for r in config["repos"] if Path(r["path"]).is_dir()]
+    gh.prefetch(config, out_dir)
     progress.total(sum(len(wts) for _, wts in plan))
     today = datetime.date.today()
     for repo_cfg, wts in plan:
@@ -363,8 +364,14 @@ def scan_category(config, out_dir, progress):
                     if tgt and w2 is not w and (tgt == w2["path"] or tgt.startswith(w2["path"] + "/")):
                         w2.setdefault("depended_on_by", []).append(
                             {"worktree": w["name"], "via": item["path"], "target": tgt})
-        for w in records:
-            verdict_name, evidence = verdict.classify(w, repo, trunk, today, noise, inspected=tuple(w["inspected"]))
+        _, remote_refs = run(["git", "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes"], cwd=repo)
+        remotes_fp = fingerprint(refs=remote_refs)
+        for w, (key, fp, _) in zip(records, wanted):
+            # classify runs cherry and `branch -r --contains`, slow on repos with many remote branches.
+            classify_fp = fingerprint(item=fp, remotes=remotes_fp, today=today.isoformat(),
+                                      depended_on_by=w.get("depended_on_by"), merged=w["merged_pr"], open=w["open_pr"])
+            verdict_name, evidence = cached.get(key + "\0verdict", classify_fp, lambda w=w: list(verdict.classify(
+                w, repo, trunk, today, noise, inspected=tuple(w["inspected"]))), count=False)
             if w.get("missing"):
                 evidence = "folder is gone; git still lists it (git worktree prune clears it). " + evidence
             items.append({

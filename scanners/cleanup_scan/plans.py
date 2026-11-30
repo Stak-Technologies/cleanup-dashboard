@@ -47,19 +47,23 @@ def recorded(plan_dir, key):
     return set(re.findall(rf"\b{key}=(\S+)", log.read_text())) if log.is_file() else set()
 
 
-def plan_lanes(plan_dir, lane_state_dir):
-    """tmux lane names whose lane.sh log lives in this plan's sessions folder."""
-    sessions = str((plan_dir / "sessions").resolve())
-    lanes = []
+def lane_records(lane_state_dir):
+    """[(folder holding the lane's log, lane name)] from lane.sh's state files."""
+    records = []
     lane_state_dir = Path(lane_state_dir) if lane_state_dir else None
     for state in sorted(lane_state_dir.glob("*.json")) if lane_state_dir and lane_state_dir.is_dir() else []:
         try:
             record = json.loads(state.read_text())
         except ValueError:
             continue
-        if str(Path(str(record.get("log", ""))).parent) == sessions:
-            lanes.append(record.get("session") or state.stem)
-    return lanes
+        records.append((str(Path(str(record.get("log", ""))).parent), record.get("session") or state.stem))
+    return records
+
+
+def plan_lanes(plan_dir, lane_state_dir, records=None):
+    """tmux lane names whose lane.sh log lives in this plan's sessions folder."""
+    sessions = str((plan_dir / "sessions").resolve())
+    return [lane for folder, lane in (records if records is not None else lane_records(lane_state_dir)) if folder == sessions]
 
 
 def tmux_sessions():
@@ -133,13 +137,13 @@ def _shallow_mtimes(plan_dir):
     return stamps
 
 
-def _open_prs(plan_dir, config, out_dir):
+def _open_prs(plan_dir, config, lists):
     """Open PRs whose head branch carries one of the plan's recorded branch prefixes or its slug.
     None when any configured repo has no gh list to check."""
     prefixes = recorded(plan_dir, "branch_prefix") | {plan_dir.name}
     found = []
     for repo in config["repos"]:
-        cached = gh.read_cached(out_dir, repo["path"])
+        cached = lists[repo["path"]]
         if not cached or cached.get("prs") is None:
             return None
         found += [pr for pr in cached["prs"] if pr["state"] == "OPEN"
@@ -156,6 +160,8 @@ def scan_category(config, out_dir, progress):
     dirs = sorted(p for p in Path(root).iterdir() if p.is_dir() and not p.name.startswith("."))
     progress.total(len(dirs))
     sessions = tmux_sessions()
+    lanes = lane_records(config["tmux"]["lane_state_dir"])
+    lists = {r["path"]: gh.read_cached(out_dir, r["path"]) for r in config["repos"]}
     wanted = []
     for plan_dir in dirs:
         stamps = _shallow_mtimes(plan_dir)
@@ -172,8 +178,8 @@ def scan_category(config, out_dir, progress):
     for plan_dir, data in zip(dirs, cached.get_many(wanted, on_done=progress.step)):
         facts = {
             "worktrees": [{"path": p, "exists": Path(p).exists()} for p in sorted(recorded(plan_dir, "worktree"))],
-            "live_lanes": [lane for lane in plan_lanes(plan_dir, config["tmux"]["lane_state_dir"]) if lane in sessions],
-            "open_prs": _open_prs(plan_dir, config, out_dir),
+            "live_lanes": [lane for lane in plan_lanes(plan_dir, None, lanes) if lane in sessions],
+            "open_prs": _open_prs(plan_dir, config, lists),
             "status": data["status"], "status_text": data["status_text"],
         }
         gate = facts_gate(facts)

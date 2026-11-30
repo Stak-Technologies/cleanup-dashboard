@@ -82,7 +82,7 @@ def _is_ancestor(repo, a, b):
     return run(["git", "merge-base", "--is-ancestor", a, b], cwd=repo)[0] == 0
 
 
-def repo_branches(repo, integration, gh_command, out_dir, cached, progress):
+def repo_branches(repo, integration, gh_command, out_dir, cached, progress, remote_names):
     refs = _refs(repo)
     shas = {name: sha for name, sha, _ in refs}
     present = [b for b in integration if f"refs/remotes/origin/{b}" in shas]
@@ -99,7 +99,6 @@ def repo_branches(repo, integration, gh_command, out_dir, cached, progress):
         if pr["state"] != "CLOSED":
             by_tip.setdefault(pr["headRefOid"], pr)
     heads = gh.by_head(prs.get("prs"))
-    remote_names = _remote_heads(repo)
     trunk_ref = f"origin/{present[0]}" if present else None
     trunk_tip = shas.get(f"refs/remotes/origin/{present[0]}") if present else None
     items = []
@@ -147,15 +146,21 @@ def repo_branches(repo, integration, gh_command, out_dir, cached, progress):
 
 
 def scan_category(config, out_dir, progress):
+    from concurrent.futures import ThreadPoolExecutor
+
     cached = Cached(Path(out_dir) / "branches.cache.json")
     items, repos_out = [], []
     progress.total(0)
+    gh.prefetch(config, out_dir)
+    present = [r["path"] for r in config["repos"] if Path(r["path"]).is_dir()]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        remote_heads = dict(zip(present, pool.map(_remote_heads, present)))
     for repo_cfg in config["repos"]:
         if not Path(repo_cfg["path"]).is_dir():
             repos_out.append({"repo": repo_cfg["path"], "error": "repo folder not found"})
             continue
         found, note = repo_branches(repo_cfg["path"], repo_cfg["integration_branches"], config["gh_command"],
-                                    out_dir, cached, progress)
+                                    out_dir, cached, progress, remote_heads[repo_cfg["path"]])
         items += found
         repos_out.append(note)
     cached.save()
