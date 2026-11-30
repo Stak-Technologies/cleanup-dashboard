@@ -5,7 +5,8 @@ import { CATEGORIES, CATEGORY_LABELS } from './settings'
 
 const ORDER: Record<Verdict, number> = { orphan: 0, prune: 1, flag: 2, keep: 3 }
 const COLORS: Record<Verdict, string> = { prune: 'green', orphan: 'green', flag: 'yellow', keep: 'gray' }
-const MAX_ROWS = 300
+// The engine unmounts a pane whose tree serializes past 100,000 characters; the rows get this share of it.
+const ROW_BUDGET = 40_000
 
 export const scanOf = (c: Category): ScanCategory => (c === 'local_branches' || c === 'remote_branches' ? 'branches' : c)
 
@@ -23,7 +24,7 @@ export function totals(scans: Scans, settings: DashboardSettings) {
 
 type Actions = {
   tab: (c: Category) => Promise<unknown>; refresh: () => Promise<unknown>; settings: () => Promise<unknown>
-  check: (id: string) => Promise<unknown>; ask: (p: Pending) => Promise<unknown>
+  check: (id: string) => Promise<unknown>; ask: (p: Pending) => Promise<unknown>; page: (offset: number) => Promise<unknown>
   confirm: (typed?: string) => Promise<unknown>; cancel: () => Promise<unknown>
 }
 
@@ -46,6 +47,50 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
   const isMemory = tab === 'tmux'
   const checked = rows.filter(r => view.checked.includes(r.id) && isPrunable(r))
   const prunable = rows.filter(isPrunable)
+  const drawRow = (row: ScanRow) => {
+    const verdict = shownVerdict(row)
+    const why = proofLine(row)
+    const result = view.results[row.id]
+    const largest = tab === 'plans' ? ((row.facts.largest as { path: string; size_kb: number }[] | undefined) ?? []) : []
+    return (
+      <Box key={`row-${row.id}`} flexDirection="column">
+        <Box flexDirection="row" gap={1}>
+          {isPrunable(row) && <Button key={`check-${row.id}`} label={view.checked.includes(row.id) ? '☑' : '☐'} onPress={() => act.check(row.id)} />}
+          <Text>
+            <Text color={COLORS[verdict]} bold>{verdict}</Text> {row.name}
+            <Text dimColor> · {isMemory ? `mem ${size(row.size_kb)}` : size(row.size_kb)} · {row.mtime === null ? 'age ?' : age(now / 1000 - row.mtime)}{row.repo ? ` · ${row.repo.split('/').pop()}` : ''}</Text>
+          </Text>
+          {canDelete(row) && <Button key={`delete-${row.id}`} label={verdict === 'flag' ? 'delete…' : 'delete'} onPress={() => act.ask(pendingOne(row))} />}
+        </Box>
+        <Text dimColor wrap="wrap">{row.evidence}</Text>
+        {why && <Text dimColor wrap="wrap">{why}</Text>}
+        {row.category === 'remote_branches' && <Text dimColor wrap="wrap">show-only; to delete: git -C {row.repo} push origin --delete {row.name}</Text>}
+        {largest.map(l => (
+          <Box flexDirection="row" gap={1}>
+            <Text dimColor>  {l.path} · {size(l.size_kb)}</Text>
+            {!l.path.endsWith('.md') && <Button key={`trash-${row.id}/${l.path}`} label="to Trash" onPress={() => act.ask(pendingOne(row, l))} />}
+          </Box>
+        ))}
+        {result && <Text color={result.status === 'REMOVED' ? 'green' : 'yellow'} wrap="wrap">{result.status === 'REMOVED' ? 'removed' : 'skipped'}: {result.reason}</Text>}
+      </Box>
+    )
+  }
+  const first = Math.min(view.offset ?? 0, Math.max(0, rows.length - 1))
+  const page: unknown[] = []
+  let used = 0
+  for (const row of rows.slice(first)) {
+    const drawn = drawRow(row)
+    const cost = JSON.stringify(drawn).length
+    if (page.length > 0 && used + cost > ROW_BUDGET) break
+    page.push(drawn)
+    used += cost
+  }
+  const last = first + page.length
+  let previous = first
+  for (let cost = 0; previous > 0; previous--) {
+    cost += JSON.stringify(drawRow(rows[previous - 1]!)).length
+    if (cost > ROW_BUDGET && previous < first) break
+  }
   return (
     <Box flexDirection="column" gap={1}>
       <Box flexDirection="row" justifyContent="space-between">
@@ -70,35 +115,14 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
         </Box>
       )}
       {view.deleteNote && <Text wrap="wrap">{view.deleteNote}</Text>}
-      {rows.slice(0, MAX_ROWS).map(row => {
-        const verdict = shownVerdict(row)
-        const why = proofLine(row)
-        const result = view.results[row.id]
-        const largest = tab === 'plans' ? ((row.facts.largest as { path: string; size_kb: number }[] | undefined) ?? []) : []
-        return (
-          <Box flexDirection="column">
-            <Box flexDirection="row" gap={1}>
-              {isPrunable(row) && <Button key={`check-${row.id}`} label={view.checked.includes(row.id) ? '☑' : '☐'} onPress={() => act.check(row.id)} />}
-              <Text>
-                <Text color={COLORS[verdict]} bold>{verdict}</Text> {row.name}
-                <Text dimColor> · {isMemory ? `mem ${size(row.size_kb)}` : size(row.size_kb)} · {row.mtime === null ? 'age ?' : age(now / 1000 - row.mtime)}{row.repo ? ` · ${row.repo.split('/').pop()}` : ''}</Text>
-              </Text>
-              {canDelete(row) && <Button key={`delete-${row.id}`} label={verdict === 'flag' ? 'delete…' : 'delete'} onPress={() => act.ask(pendingOne(row))} />}
-            </Box>
-            <Text dimColor wrap="wrap">{row.evidence}</Text>
-            {why && <Text dimColor wrap="wrap">{why}</Text>}
-            {row.category === 'remote_branches' && <Text dimColor wrap="wrap">show-only; to delete: git -C {row.repo} push origin --delete {row.name}</Text>}
-            {largest.map(l => (
-              <Box flexDirection="row" gap={1}>
-                <Text dimColor>  {l.path} · {size(l.size_kb)}</Text>
-                {!l.path.endsWith('.md') && <Button key={`trash-${row.id}/${l.path}`} label="to Trash" onPress={() => act.ask(pendingOne(row, l))} />}
-              </Box>
-            ))}
-            {result && <Text color={result.status === 'REMOVED' ? 'green' : 'yellow'} wrap="wrap">{result.status === 'REMOVED' ? 'removed' : 'skipped'}: {result.reason}</Text>}
-          </Box>
-        )
-      })}
-      {rows.length > MAX_ROWS && <Text dimColor>and {rows.length - MAX_ROWS} more</Text>}
+      {(first > 0 || last < rows.length) && (
+        <Box flexDirection="row" gap={1} alignItems="center">
+          <Text dimColor>{first + 1}–{last} of {rows.length}</Text>
+          {first > 0 && <Button key="page-prev" label="Previous" onPress={() => act.page(previous)} />}
+          {last < rows.length && <Button key="page-next" label="Next" onPress={() => act.page(last)} />}
+        </Box>
+      )}
+      {page}
     </Box>
   )
 }

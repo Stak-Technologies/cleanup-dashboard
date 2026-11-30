@@ -70,6 +70,7 @@ export type View = {
   results: Record<string, DeleteResult>
   isDeleting: boolean
   deleteNote: string | null
+  offset: number
 }
 
 declare module 'claude-code' {

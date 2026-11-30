@@ -302,6 +302,10 @@ def worktree_fingerprint(wt, trunk_tip):
             "index": _mtime(git_dir / "index") if git_dir else None, "folder": _mtime(wt["path"])}
 
 
+# The pane reads this output through an engine read capped at 4 MiB; full ignored-file lists once made it 12 MB.
+FACT_LIST_CAP = 20
+
+
 def scan_category(config, out_dir, progress):
     """Pane scan: every non-canonical worktree of the configured repos with its legacy verdict."""
     import datetime
@@ -320,7 +324,8 @@ def scan_category(config, out_dir, progress):
         provers = dict(zip([r["path"] for r, _ in plan], pool.map(lambda r: proof.Repo(
             r["path"], r["integration_branches"], config, out_dir, fetch_fresh_secs=None, gh_ttl=gh.TTL_SECS), [r for r, _ in plan])))
     env = proof.Environment(provers.values())
-    progress.total(sum(len(wts) for _, wts in plan))
+    # Each worktree counts twice, facts then proof, so the pane sees the proof phase move rather than call it stalled.
+    progress.total(2 * sum(len(wts) for _, wts in plan))
     today = datetime.date.today()
     for repo_cfg, wts in plan:
         repo = repo_cfg["path"]
@@ -329,7 +334,7 @@ def scan_category(config, out_dir, progress):
         repos_out.append(repo_out)
         if trunk is None:
             repo_out["error"] = f"no origin/{repo_cfg['integration_branches'][0]} or origin/main"
-            progress.step(len(wts))
+            progress.step(2 * len(wts))
             continue
         _, trunk_tip = run(["git", "rev-parse", trunk], cwd=repo)
         prs = gh.pr_list(repo, config["gh_command"], out_dir)
@@ -339,7 +344,7 @@ def scan_category(config, out_dir, progress):
         for wt in wts:
             path = wt["path"]
             if Path(path).resolve() == Path(repo).resolve():
-                progress.step()
+                progress.step(2)
                 continue
 
             def facts(wt=wt, path=path):
@@ -380,7 +385,7 @@ def scan_category(config, out_dir, progress):
                                    prs=[prover.prs_complete, [p for p in prover.prs or [] if p["headRefOid"] == w["head"]]])
             proof_wanted.append((key + "\0proof", proof_fp, (lambda w=w: proof.prove_content(prover, w["path"], [proof.norm(w["path"])]))
                                  if has_link else (lambda: None)))
-        contents = cached.get_many(proof_wanted, count=False)
+        contents = cached.get_many(proof_wanted, count=False, on_done=progress.step)
         for w, content in zip(records, contents):
             w["proof"] = proof.summary(proof.prove_worktree(prover, env, w["path"], [proof.norm(w["path"])], content))
         for w, (key, fp, _) in zip(records, wanted):
@@ -396,7 +401,8 @@ def scan_category(config, out_dir, progress):
                 "branch": w["branch"], "head": w["head"], "size_kb": w["size_kb"], "mtime": w["mtime_ts"],
                 "verdict": verdict_name, "evidence": verdict.plain(evidence),
                 "facts": {"ancestor_of_trunk": w["ancestor_of_trunk"], "dirty": w["inspected"][0],
-                          "unique_ignored": w["inspected"][1], "depended_on_by": w.get("depended_on_by", []),
+                          "unique_ignored": w["inspected"][1][:FACT_LIST_CAP],
+                          "unique_ignored_count": len(w["inspected"][1]), "depended_on_by": w.get("depended_on_by", []),
                           "merged_pr": w["merged_pr"], "open_pr": w["open_pr"], "trunk": trunk,
                           "missing": w.get("missing", False), "proof": w["proof"]},
             })

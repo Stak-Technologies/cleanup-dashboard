@@ -49,6 +49,8 @@ export function host(on: any, files: Record<string, string>, found: string[] = [
   })
   on('fs.read', (_: unknown, e: { path: string }) => {
     if (!(e.path in files)) throw new Error(`ENOENT ${e.path}`)
+    // The engine's $.fs.read rejects an answer over 4 MiB.
+    if (files[e.path]!.length > 4 * 1024 * 1024) throw new Error(`over 4 MiB: ${e.path}`)
     return { value: files[e.path] }
   })
   on('fs.write', (_: unknown, e: { path: string; text: string }) => {

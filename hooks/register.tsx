@@ -17,14 +17,14 @@ const SCAN_CATEGORIES: ScanCategory[] = ['worktrees', 'branches', 'plans', 'tmux
 const per = <T,>(value: () => T) => Object.fromEntries(SCAN_CATEGORIES.map(c => [c, value()])) as Record<ScanCategory, T>
 const EMPTY_SCANS: Scans = { rows: per(() => []), states: per(() => ({ kind: 'idle' as const })), seen: per(() => null), generatedAt: per(() => null), notes: per(() => null) }
 const DEFAULT_VIEW: View = { tab: 'worktrees', isSettings: false, discovered: [], isFinding: false, findNote: null,
-  checked: [], pending: null, results: {}, isDeleting: false, deleteNote: null }
+  checked: [], pending: null, results: {}, isDeleting: false, deleteNote: null, offset: 0 }
 // Deletes re-prove each item (a fetch per repo) and a tmux kill waits out a CPU sample: the ten-minute cap $.process.run allows.
 const DELETE_TIMEOUT_MS = 10 * 60_000
 
 // Change a tag when that value's shape changes: it declines what an earlier version stored.
 const scans = atom({ plugin: 'cleanup-dashboard', key: 'scans' } as const, EMPTY_SCANS, { shape: 'scans-1' })
 const settingsAtom = atom({ plugin: 'cleanup-dashboard', key: 'settings' } as const, DEFAULT_SETTINGS, { shape: 'settings-1' })
-const view = atom({ plugin: 'cleanup-dashboard', key: 'view' } as const, DEFAULT_VIEW, { shape: 'view-2' })
+const view = atom({ plugin: 'cleanup-dashboard', key: 'view' } as const, DEFAULT_VIEW, { shape: 'view-3' })
 
 let home = ''
 let sessionCwd = ''
@@ -120,6 +120,7 @@ async function poll($: Engine) {
       next.states[category] = state
       next.seen[category] = seen
       const text = done ? await readText($, `${base}.json`) : null
+      if (done && text === null) next.notes[category] = `could not read ${base}.json (missing, or over the 4 MiB a read allows)`
       if (text !== null) {
         const doc = rowsFromDoc(text)
         if (doc.generatedAt !== before.generatedAt[category]) {
@@ -168,11 +169,21 @@ async function runDelete($: Engine, typed?: string) {
     await update($, view, v => ({
       ...v, isDeleting: false, pending: null, checked: v.checked.filter(id => !results!.some(r => r.id === id)),
       results: { ...v.results, ...Object.fromEntries(results!.filter(r => r.status === 'SKIPPED').map(r => [r.id, r])) },
-      deleteNote: results!.map(r => `${r.status === 'REMOVED' ? 'removed' : 'skipped'} ${names.get(r.id) ?? r.id}: ${r.reason}${r.branch ? ` (${r.branch})` : ''}`).join('\n'),
+      deleteNote: summarizeResults(results!, names),
     }))
   } finally {
     isDeleting = false
   }
+}
+
+const NOTE_LINES = 30
+
+// A whole-batch note can run to hundreds of lines; the pane tree has a size cap, and the recovery log keeps every line.
+function summarizeResults(results: DeleteResult[], names: Map<string, string>) {
+  const removed = results.filter(r => r.status === 'REMOVED').length
+  const lines = results.map(r => `${r.status === 'REMOVED' ? 'removed' : 'skipped'} ${names.get(r.id) ?? r.id}: ${r.reason}${r.branch ? ` (${r.branch})` : ''}`)
+  const head = results.length > NOTE_LINES ? [`${removed} removed, ${results.length - removed} skipped; first ${NOTE_LINES} below, all in the recovery log.`] : []
+  return [...head, ...lines.slice(0, NOTE_LINES)].join('\n')
 }
 
 async function findRepos($: Engine) {
@@ -221,7 +232,8 @@ export const register: Register = on => {
       })
     }
     return drawPane(ui, s, settings, v, now, {
-      tab: (c: Category) => update($, view, old => ({ ...old, tab: c })),
+      tab: (c: Category) => update($, view, old => ({ ...old, tab: c, offset: 0 })),
+      page: (offset: number) => update($, view, old => ({ ...old, offset })),
       refresh: () => startScans($, true),
       settings: () => update($, view, old => ({ ...old, isSettings: true })),
       check: (id: string) => update($, view, old => ({ ...old, checked: old.checked.includes(id) ? old.checked.filter(x => x !== id) : [...old.checked, id] })),

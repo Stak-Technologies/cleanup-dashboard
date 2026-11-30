@@ -14,6 +14,8 @@ def test_canonical_checkout_on_a_feature_branch_is_never_a_row(tmp_path, repo_rw
     worktrees = json.loads((out / "worktrees.json").read_text())["items"]
     assert str(repo_rw["repo"]) not in {i["path"] for i in worktrees}
     assert len(worktrees) == 12
+    progress = json.loads((out / "worktrees.progress.json").read_text())
+    assert progress["n"] == progress["m"] == 2 * (len(worktrees) + 1)
     branch_names = {i["name"] for i in json.loads((out / "branches.json").read_text())["items"]}
     assert not branch_names & {"canon-feature", "staging", "main"}
 
@@ -48,3 +50,15 @@ def test_a_worktree_whose_folder_is_gone_is_a_row_not_a_crash(tmp_path, repo_rw)
     rows = {i["name"]: i for i in json.loads((out / "worktrees.json").read_text())["items"]}
     assert rows["app-noise-only"]["facts"]["missing"] is True
     assert rows["app-noise-only"]["evidence"].startswith("folder is gone")
+
+
+def test_a_worktree_with_thousands_of_ignored_files_keeps_the_output_small(tmp_path, repo_rw):
+    # The pane reads this file through an engine read capped at 4 MiB; a full file list once made it 12 MB.
+    worktree = repo_rw["root"] / "app-unique-ignored"
+    for i in range(500):
+        (worktree / "data" / f"blob-{i:04}.json").write_text(str(i))
+    config, out = write_config(tmp_path, repo_rw), tmp_path / "out"
+    assert jobs.run_scan("worktrees", config, out) == 0
+    facts = {i["name"]: i for i in json.loads((out / "worktrees.json").read_text())["items"]}["app-unique-ignored"]["facts"]
+    assert len(facts["unique_ignored"]) == 20
+    assert facts["unique_ignored_count"] == 501
