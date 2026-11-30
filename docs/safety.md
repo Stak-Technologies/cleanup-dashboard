@@ -55,8 +55,9 @@ item cannot be deleted from the pane at all, even with a typed confirm: its file
 no backup of them can be promised. Delete it by hand if you are sure.
 
 The whole item is walked once (noise folders included, links not followed) for any entry named `.git` below its
-root: a nested repository, a submodule checkout, or a plain folder of that name. git itself never lists such
-entries, so `git status` cannot see them. Each is flag, and each is part of the pin (below). A folder the walk
+root, in any letter case (on a case-insensitive disk git hides `.GIT` and `.Git` too): a nested repository, a
+submodule checkout, or a plain folder of that name. git itself never lists such entries, so `git status` cannot
+see them. A folder `git status` lists on its own (`?? dir/`) is a repository to git and is flag as well. Each is flag, and each is part of the pin (below). A folder the walk
 cannot read is flag too. A symlink in the item passes (deleting a link leaves its target). A symlink
 *into* the item from another checkout (top two folder levels of every checkout are looked at) is flag.
 
@@ -81,9 +82,13 @@ show-only.
 
 ## The delete itself
 
-0. **One at a time**: a delete holds an exclusive lock on `<state>/remove.lock` for its whole run. A second
-   delete waits up to 30 seconds, then reports every item SKIPPED "another delete is running". (Two at once
-   could each count the other's worktree as the surviving copy of the same file.)
+0. **One at a time per repo**: a delete holds an exclusive lock for its whole run on
+   `cleanup-dashboard-remove.lock` in the common git folder of every repo it touches (and on
+   `.cleanup-dashboard-remove.lock` in the plan root for plan folders), taken in sorted order. The lock is on the
+   repo, not the state folder, so two deletes with different state folders still wait for each other. A second
+   delete waits up to 30 seconds, then reports every item SKIPPED "another delete is running". (Two at once could
+   each count the other's worktree as the surviving copy of the same file.) A state folder that cannot be made
+   is SKIPPED for every item.
 1. **Re-prove** at click time: fresh fetch, A to F, never the scan's cached result.
 2. **Pin**: right before `git worktree remove`, HEAD must still be the proven `T` and the file inventory
    (`git status` records, every nested `.git`, plus size, mtime and mode of every file the proof looked at)
@@ -94,8 +99,9 @@ show-only.
    acting.
 4. **Flagged items**: one at a time, after the pane shows the unproven list and you type the item's name. The
    pane sends the unproven list it showed (and a digest of the whole list, which may be longer than the pane
-   shows); if the fresh proof finds anything not on that list, the item is SKIPPED "changed since you reviewed
-   it". First a backup in `<state>/backups/<date>/<item>/` (mode 0700): `commits.bundle` (a `git bundle` of the
+   shows, and then says how many are not shown); each entry carries its content identity (blobs, or size and
+   mtime for data files), so if the fresh proof finds anything not on that list, or a listed file has changed
+   since, the item is SKIPPED "changed since you reviewed it". First a backup in `<state>/backups/<date>/<item>/` (mode 0700): `commits.bundle` (a `git bundle` of the
    commits not on any integration branch) and `files.tar` (`worktree/<path>` for every unproven file or folder,
    `index/<path>` for its staged version, `index/<path>~stage<N>` for each side of a conflict). The confirm
    dialog says which of these there will be, and says so when no files are backed up. Backups are purged after
