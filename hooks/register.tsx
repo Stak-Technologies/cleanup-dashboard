@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
 import type { Category, DeleteResult, Pending, ScanCategory, Scans, DashboardSettings, VerdictFilter, View } from '../types'
-import { applyResults } from './confirm'
+import { VERB, applyResults, evidencePhrase, proofSentence, tilde } from './confirm'
 import { rowsFromDoc, scanCategories, scanState } from './scan-runner'
 import type { DoneMarker, ProgressFile } from './scan-runner'
 import { DEFAULT_SETTINGS, configFromSettings, drawSettings, parseFoundRepos, settingsFromConfig } from './settings'
@@ -147,6 +147,8 @@ async function runDelete($: Engine, typed?: string) {
   await update($, view, v => ({ ...v, isDeleting: true, deleteNote: null }))
   try {
     await ensureHome($)
+    const stateDir = (await readJson<{ state_dir?: string }>($, configPath()))?.state_dir ?? `${outDir()}/state`
+    const recoveryLog = tilde(`${stateDir}/recovery.log`)
     const items = pending.items.map(i => (pending.flagged ? { ...i, confirm: typed, unproven: pending.unproven, unproven_digest: pending.unprovenDigest ?? null } : i))
     const file = `${outDir()}/remove-${await $.clock.now()}.json`
     await writeAtomic($, file, JSON.stringify(items))
@@ -161,7 +163,7 @@ async function runDelete($: Engine, typed?: string) {
       results = null
     }
     if (!results) {
-      await update($, view, v => ({ ...v, isDeleting: false, pending: null, deleteNote: `Delete stopped before it reported; what it did is in the recovery log: ${(done.stderr || done.stdout).trim().split('\n').pop() ?? ''}` }))
+      await update($, view, v => ({ ...v, isDeleting: false, pending: null, deleteNote: `Delete stopped before it reported. What it did is in ${recoveryLog}. Last output: ${(done.stderr || done.stdout).trim().split('\n').pop() ?? ''}` }))
       return
     }
     const names = new Map(pending.items.map(i => [i.id, i.sub ? `${i.name}/${i.sub}` : i.name]))
@@ -169,7 +171,7 @@ async function runDelete($: Engine, typed?: string) {
     await update($, view, v => ({
       ...v, isDeleting: false, pending: null, checked: v.checked.filter(id => !results!.some(r => r.id === id)),
       results: { ...v.results, ...Object.fromEntries(results!.filter(r => r.status === 'SKIPPED').map(r => [r.id, r])) },
-      deleteNote: summarizeResults(results!, names),
+      deleteNote: summarizeResults(results!, names, VERB[pending.items[0]?.category ?? 'worktrees'], recoveryLog),
     }))
   } finally {
     isDeleting = false
@@ -178,12 +180,23 @@ async function runDelete($: Engine, typed?: string) {
 
 const NOTE_LINES = 30
 
+const PAST: Record<string, string> = { Delete: 'Deleted', Trash: 'Trashed', End: 'Ended' }
+const plainReason = (reason: string) => reason.split('; ').map(p => evidencePhrase(proofSentence(p))).join('; ')
+
 // A whole-batch note can run to hundreds of lines; the pane tree has a size cap, and the recovery log keeps every line.
-function summarizeResults(results: DeleteResult[], names: Map<string, string>) {
+function summarizeResults(results: DeleteResult[], names: Map<string, string>, verb: string, recoveryLog: string) {
+  const past = PAST[verb] ?? verb
   const removed = results.filter(r => r.status === 'REMOVED').length
-  const lines = results.map(r => `${r.status === 'REMOVED' ? 'removed' : 'skipped'} ${names.get(r.id) ?? r.id}: ${r.reason}${r.branch ? ` (${r.branch})` : ''}`)
-  const head = results.length > NOTE_LINES ? [`${removed} removed, ${results.length - removed} skipped; first ${NOTE_LINES} below, all in the recovery log.`] : []
-  return [...head, ...lines.slice(0, NOTE_LINES)].join('\n')
+  const lines = results.map(r => {
+    const name = names.get(r.id) ?? r.id
+    const branch = r.branch ? ` (${r.branch})` : ''
+    if (r.status !== 'REMOVED') return `left alone ${name}: ${plainReason(r.reason)}${branch}`
+    // A proven delete's reason is its proof list, which the row already showed.
+    return `${past.toLowerCase()} ${name}${/^[A-Z]: /.test(r.reason) ? '' : `: ${plainReason(r.reason)}`}${branch}`
+  })
+  const head = `${past} ${removed} · Left alone ${results.length - removed}`
+  const tail = results.length > NOTE_LINES ? [`First ${NOTE_LINES} shown; every delete is logged in ${recoveryLog}.`] : []
+  return [head, ...lines.slice(0, NOTE_LINES), ...tail].join('\n')
 }
 
 async function findRepos($: Engine) {
@@ -233,7 +246,7 @@ export const register: Register = on => {
       })
     }
     return drawPane(ui, s, settings, v, now, {
-      tab: (c: Category) => update($, view, old => ({ ...old, tab: c, offset: 0, filter: null, toggled: [], expandAll: false })),
+      tab: (c: Category) => update($, view, old => ({ ...old, tab: c, offset: 0, filter: null, toggled: [], expandAll: false, checked: [] })),
       filter: (f: VerdictFilter) => update($, view, old => ({ ...old, filter: f, offset: 0, toggled: [] })),
       toggle: (id: string) => update($, view, old => ({ ...old, toggled: old.toggled.includes(id) ? old.toggled.filter(x => x !== id) : [...old.toggled, id] })),
       expandAll: (isOpen: boolean) => update($, view, old => ({ ...old, expandAll: isOpen, toggled: [] })),

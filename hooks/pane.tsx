@@ -1,5 +1,5 @@
 import type { Category, ScanCategory, ScanRow, Scans, DashboardSettings, Verdict, VerdictFilter, View, Pending } from '../types'
-import { canDelete, checklist, count, drawConfirm, evidenceParts, goodToKnow, hasBlocker, isPrunable, pendingBatch, pendingOne, proofOf, reasonPhrase, shownVerdict, tilde } from './confirm'
+import { VERB, canDelete, checklist, count, drawConfirm, evidenceParts, goodToKnow, hasBlocker, isPrunable, pendingBatch, pendingOne, proofOf, reasonPhrase, shownVerdict, tilde, whatItDoes } from './confirm'
 import type { CheckLine } from './confirm'
 import { age, describeState, size } from './scan-runner'
 import { CATEGORIES, CATEGORY_LABELS } from './settings'
@@ -10,14 +10,22 @@ const ROW_BUDGET = 40_000
 const FILTERS: VerdictFilter[] = ['prune', 'flag', 'keep']
 const BRANCH_CLIP = 40
 
-const VERDICT_LOOK: Record<Verdict, { glyph: string; label: string; color?: string }> = {
+type Look = { glyph: string; label: string; color?: string }
+const VERDICT_LOOK: Record<Verdict, Look> = {
   prune: { glyph: '✓', label: 'Safe to delete', color: 'success' },
   orphan: { glyph: '✓', label: 'Safe to delete', color: 'success' },
   flag: { glyph: '!', label: 'Check first', color: 'warning' },
   keep: { glyph: '–', label: 'Keep' },
 }
+// Only worktrees and local branches carry a delete proof; the other categories' "safe" means something narrower.
+const SAFE_LOOK: Partial<Record<Category, Look>> = {
+  tmux: { glyph: '✓', label: 'Safe to end', color: 'success' },
+  plans: { glyph: '✓', label: 'Safe to trash', color: 'success' },
+  remote_branches: { glyph: '•', label: 'Merged' },
+}
+const lookOf = (category: Category, verdict: Verdict) =>
+  ((verdict === 'prune' || verdict === 'orphan') && SAFE_LOOK[category]) || VERDICT_LOOK[verdict]
 const GLYPH_COLOR: Record<CheckLine['glyph'], string | undefined> = { '✓': 'success', '✗': 'error', '!': 'warning', '•': undefined }
-const VERB: Record<Category, string> = { worktrees: 'Delete', local_branches: 'Delete', remote_branches: 'Delete', plans: 'Trash', tmux: 'End' }
 const ROW_ACTION: Record<Category, string> = { worktrees: 'Delete', local_branches: 'Delete', remote_branches: 'Delete', plans: 'Trash plan', tmux: 'End' }
 
 export const scanOf = (c: Category): ScanCategory => (c === 'local_branches' || c === 'remote_branches' ? 'branches' : c)
@@ -35,16 +43,25 @@ const filterOf = (row: ScanRow): VerdictFilter => {
 export function totals(scans: Scans, settings: DashboardSettings) {
   const shown = CATEGORIES.filter(c => settings.categories[c]).flatMap(c => rowsFor(scans, c))
   const count = (v: Verdict) => shown.filter(r => shownVerdict(r) === v).length
-  const disk = shown.filter(r => r.category !== 'tmux' && (shownVerdict(r) === 'prune' || shownVerdict(r) === 'orphan'))
-  return { prune: count('prune') + count('orphan'), flag: count('flag'), keep: count('keep'), pruneKb: disk.reduce((t, r) => t + (r.size_kb ?? 0), 0) }
+  const safe = shown.filter(r => r.category !== 'remote_branches' && filterOf(r) === 'prune')
+  const disk = safe.filter(r => r.category !== 'tmux')
+  return { prune: safe.length, flag: count('flag'), keep: count('keep'), pruneKb: disk.reduce((t, r) => t + (r.size_kb ?? 0), 0) }
 }
 
-function explainer(tab: Category, filter: VerdictFilter): string {
+/** The integration branches of the configured repos, as words ("staging or main"). */
+function trunkWords(settings: DashboardSettings): string {
+  const names = [...new Set(settings.repos.flatMap(r => r.integrationBranches ?? []))]
+  if (!names.length) return 'staging or main'
+  return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+}
+
+function explainer(tab: Category, filter: VerdictFilter, trunks: string): string {
   if (tab === 'remote_branches') return 'View only. This pane never deletes remote branches; open a row for the command to do it yourself.'
   if (tab === 'plans' && filter === 'prune') return "Marked finished and nothing is using them. They go to the macOS Trash; the plan's notes are kept."
   if (tab === 'plans' && filter === 'flag') return 'Nothing is using these, but they are not marked finished. Open one to trash just its big folders.'
   if (tab === 'tmux' && filter === 'prune') return 'Paused with a saved checkpoint, or left over from a session that is gone. Nobody is attached.'
-  if (filter === 'prune') return 'Proven safe: every commit is on staging or main, no file exists only here, and nothing is using it. Each item is checked again right before it is deleted.'
+  if (tab === 'local_branches' && filter === 'prune') return `Every commit is already on ${trunks}. Only the name is removed.`
+  if (filter === 'prune') return `Proven safe: every commit is on ${trunks}, no file exists only here, and nothing is using it. Each item is checked again right before it is deleted.`
   if (filter === 'flag') return 'Not proven safe. Open a row to see exactly what would be lost. These go one at a time: you review the list and type the name.'
   return 'In use or recently worked on. These cannot be deleted from here.'
 }
@@ -68,18 +85,6 @@ function whatItIs(row: ScanRow, ago: string): [string, string] {
         `${size(row.size_kb)} memory · started ${ago} ago${cmd && cwd ? ` · ${cmd} in ${cwd}` : ''}`]
     }
   }
-}
-
-function whatItDoes(row: ScanRow): string {
-  const verdict = shownVerdict(row)
-  if (verdict === 'keep') return 'Kept items cannot be deleted from here.'
-  if (row.category === 'plans') return 'Moves everything except the top-level .md notes to the macOS Trash. Checked again first.'
-  if (row.category === 'tmux') return 'Ends the session and everything running in it; its watchdog and monitor go first. It is checked again first and skipped if someone is attached or it turns out to be busy.'
-  if (verdict === 'flag') return hasBlocker(row) ? 'This cannot be deleted from here.'
-    : 'To delete it anyway, press Review. You see everything that would be lost and type the name. A backup is saved first and kept 30 days.'
-  return row.category === 'worktrees'
-    ? 'Deleting removes this folder only. The branch and its commits stay. It is checked again right before it goes; if anything changed it is left alone.'
-    : 'Deleting removes the local branch name only. It is refused if the branch moved since this scan.'
 }
 
 function verdictHeading(row: ScanRow): string {
@@ -127,10 +132,11 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
   const isOpen = (id: string) => view.expandAll !== view.toggled.includes(id)
   const ago = (row: ScanRow) => (row.mtime === null ? '?' : age(now / 1000 - row.mtime))
 
-  const meta = (row: ScanRow) => {
-    if (tab === 'local_branches' || tab === 'remote_branches') return `last commit ${ago(row)} ago`
-    if (tab === 'tmux') return `${size(row.size_kb)} memory · started ${ago(row)} ago`
-    return `${size(row.size_kb)} · changed ${ago(row)} ago`
+  // A kept row's reason is often its age ("worked on 3 days ago"), so its meta leaves the age out.
+  const meta = (row: ScanRow, isKept: boolean) => {
+    if (tab === 'local_branches' || tab === 'remote_branches') return isKept ? '' : `last commit ${ago(row)} ago`
+    if (tab === 'tmux') return `${size(row.size_kb)} memory${isKept ? '' : ` · started ${ago(row)} ago`}`
+    return `${size(row.size_kb)}${isKept ? '' : ` · changed ${ago(row)} ago`}`
   }
   const what = (row: ScanRow) => {
     if (tab === 'worktrees') return row.branch ? (row.branch.length > BRANCH_CLIP ? `${row.branch.slice(0, BRANCH_CLIP - 1)}…` : row.branch) : 'no branch'
@@ -157,8 +163,12 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
       {children.flat()}
     </Box>
   )
+  const largestOf = (row: ScanRow) => [...((row.facts.largest as { path: string; size_kb: number }[] | undefined) ?? [])].sort((a, b) => a.path.localeCompare(b.path))
+  const hasTrashableFolders = (row: ScanRow) => !isLive(row) && largestOf(row).some(l => !l.path.endsWith('.md'))
+  const rowDoes = (row: ScanRow) => (row.category === 'plans' && shownVerdict(row) === 'keep' && hasTrashableFolders(row)
+    ? 'The plan stays; you can trash its big folders below.' : whatItDoes(row.category, shownVerdict(row), hasBlocker(row)))
   const subFolders = (row: ScanRow) => {
-    const largest = [...((row.facts.largest as { path: string; size_kb: number }[] | undefined) ?? [])].sort((a, b) => a.path.localeCompare(b.path))
+    const largest = largestOf(row)
     if (!largest.length) return null
     const live = isLive(row)
     return block('Biggest folders inside',
@@ -189,7 +199,6 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
         {block(verdictHeading(row), lineList(lost))}
         {fine.length > 0 && block('Checked and fine', lineList(fine))}
         {known.length > 0 && block('Good to know', lineList(known.map(text => ({ glyph: '•', text }))))}
-        {row.category === 'plans' && subFolders(row)}
         {remote && verdict !== 'keep' && (
           <Box flexDirection="column">
             {verdict === 'flag' && <Text color="warning" wrap="wrap">Not proven safe: look at the commits first.</Text>}
@@ -197,19 +206,21 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
             <Text mono wrap="wrap">git -C {row.repo} push origin --delete {row.name}</Text>
           </Box>
         )}
-        {!remote && <Text dimColor wrap="wrap">{whatItDoes(row)}</Text>}
+        {!remote && <Text dimColor wrap="wrap">{rowDoes(row)}</Text>}
+        {row.category === 'plans' && subFolders(row)}
       </Box>
     )
   }
   const drawRow = (row: ScanRow) => {
     const verdict = shownVerdict(row)
-    const look = VERDICT_LOOK[verdict]
+    const look = lookOf(row.category, verdict)
     const kept = verdict === 'keep'
     const result = view.results[row.id]
     const open = isOpen(row.id)
     const detail = what(row)
+    const rowMeta = meta(row, kept)
     return (
-      <Box flexDirection="column" borderStyle="round" borderColor="inactive" paddingX={1}>
+      <Box flexDirection="column">
         <Box flexDirection="row" justifyContent="space-between">
           <Box flexDirection="row" gap={1} flexShrink={1}>
             {hasChecks && isPrunable(row) && <Button key={`check-${row.id}`} plain label={view.checked.includes(row.id) ? '☑' : '☐'} onPress={() => act.check(row.id)} />}
@@ -219,7 +230,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
           </Box>
           {action(row)}
         </Box>
-        <Text wrap="wrap" dimColor={kept}><Text color={look.color}>{look.glyph} {look.label}</Text> · {reasonPhrase(row)}<Text dimColor> · {meta(row)}</Text></Text>
+        <Text wrap="wrap" dimColor={kept}><Text color={look.color}>{look.glyph} {look.label}</Text> · {reasonPhrase(row)}{rowMeta ? <Text dimColor> · {rowMeta}</Text> : null}</Text>
         {result?.status === 'SKIPPED' && <Text color="warning" wrap="wrap">Skipped, left alone: {result.reason}</Text>}
         {open && body(row)}
       </Box>
@@ -248,51 +259,61 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
       {last < rows.length && <Button key={`page-next${suffix}`} label="Next" onPress={() => act.page(last)} />}
     </Box>
   )
-  const safeCount = (c: Category) => rowsFor(scans, c).filter(r => filterOf(r) === 'prune').length
+  const safeCount = (c: Category) => (c === 'remote_branches' ? 0 : rowsFor(scans, c).filter(r => filterOf(r) === 'prune').length)
   const prunableIds = prunable.map(r => r.id)
+  const shownScans = [...new Set(tabs.map(scanOf))]
+  const isScanning = t.prune === 0 && shownScans.some(c => scans.states[c]?.kind === 'idle' || scans.states[c]?.kind === 'scanning')
+  const state = scans.states[scan]
+  const selected = (isSelected: boolean, label: string) => (isSelected ? `● ${label}` : label)
+  const safeLook = lookOf(tab, 'prune')
   return (
     <Box flexDirection="column" gap={1}>
       <Box flexDirection="column">
         <Box flexDirection="row" justifyContent="space-between">
-          <Text bold size="heading">{size(t.pruneKb)} safe to delete now</Text>
+          <Text bold size="heading">{isScanning ? 'Scanning…' : `${size(t.pruneKb)} safe to delete now`}</Text>
           <Box flexDirection="row" gap={1}>
             <Button key="refresh" label="Refresh" onPress={act.refresh} />
             <Button key="open-settings" label="Settings" onPress={act.settings} />
           </Box>
         </Box>
-        <Text dimColor>{count(t.prune)} proven safe · {count(t.flag)} to check first · {count(t.keep)} kept</Text>
+        <Text dimColor>{count(t.prune)} safe · {count(t.flag)} to check first · {count(t.keep)} kept</Text>
       </Box>
       {settings.repos.length === 0 && <Text dimColor>No repos chosen yet: open Settings to add some.</Text>}
       <Box flexDirection="row" flexWrap="wrap" gap={1}>
         {tabs.map(c => {
           const safe = safeCount(c)
-          return <Button key={`tab-${c}`} variant={c === tab ? 'primary' : 'secondary'} label={safe ? `${CATEGORY_LABELS[c]} · ${count(safe)} safe` : CATEGORY_LABELS[c]} onPress={() => act.tab(c)} />
+          return <Button key={`tab-${c}`} variant="secondary" label={selected(c === tab, safe ? `${CATEGORY_LABELS[c]} · ${count(safe)} safe` : CATEGORY_LABELS[c])} onPress={() => act.tab(c)} />
         })}
       </Box>
-      <Text dimColor>{describeState(scans.states[scan], now)}{scans.notes[scan] ? ` · ${scans.notes[scan]}` : ''}</Text>
-      {tabRows.length === 0 && <Text dimColor>Nothing here.</Text>}
+      <Text dimColor>{describeState(state, now)}{scans.notes[scan] ? ` · ${scans.notes[scan]}` : ''}</Text>
+      {tabRows.length === 0 && (state?.kind === 'failed' || state?.kind === 'stalled'
+        ? <Text color="error" wrap="wrap">The scan did not finish, so nothing is listed here. Press Refresh to try again.</Text>
+        : <Text dimColor>{state?.kind === 'idle' || state?.kind === 'scanning' ? 'Scanning… items appear when it finishes.' : 'Nothing here.'}</Text>)}
       {tabRows.length > 0 && (
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="row" flexWrap="wrap" gap={1}>
-            {byFilter.prune.length > 0 && <Button key="filter-prune" variant={filter === 'prune' ? 'primary' : 'secondary'}
-              label={`✓ Safe to delete ${count(byFilter.prune.length)}${showsSize ? ` · ${size(sumKb(byFilter.prune))}` : ''}`} onPress={() => act.filter('prune')} />}
-            {byFilter.flag.length > 0 && <Button key="filter-flag" variant={filter === 'flag' ? 'primary' : 'secondary'}
-              label={`! Check first ${count(byFilter.flag.length)}`} onPress={() => act.filter('flag')} />}
-            {byFilter.keep.length > 0 && <Button key="filter-keep" variant={filter === 'keep' ? 'primary' : 'secondary'} dimColor
-              label={`Keep ${count(byFilter.keep.length)}`} onPress={() => act.filter('keep')} />}
-          </Box>
-          <Text dimColor wrap="wrap">{explainer(tab, filter)}</Text>
-          <Box flexDirection="row" flexWrap="wrap" gap={1}>
+            {byFilter.prune.length > 0 && <Button key="filter-prune" variant="secondary"
+              label={selected(filter === 'prune', `${safeLook.glyph} ${safeLook.label} ${count(byFilter.prune.length)}${showsSize ? ` · ${size(sumKb(byFilter.prune))}` : ''}`)} onPress={() => act.filter('prune')} />}
+            {byFilter.flag.length > 0 && <Button key="filter-flag" variant="secondary"
+              label={selected(filter === 'flag', `! Check first ${count(byFilter.flag.length)}`)} onPress={() => act.filter('flag')} />}
+            {byFilter.keep.length > 0 && <Button key="filter-keep" variant="secondary" dimColor
+              label={selected(filter === 'keep', `Keep ${count(byFilter.keep.length)}`)} onPress={() => act.filter('keep')} />}
             <Button key="expand-all" label="Expand all" onPress={() => act.expandAll(true)} />
             <Button key="collapse-all" label="Collapse all" onPress={() => act.expandAll(false)} />
-            {hasChecks && <Button key="check-all" label="Check all" onPress={() => act.checkAll(prunableIds)} />}
-            {hasChecks && <Button key="uncheck-all" label="Uncheck all" onPress={() => act.uncheckAll(prunableIds)} />}
           </Box>
+          <Text dimColor wrap="wrap">{explainer(tab, filter, trunkWords(settings))}</Text>
           <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
-            {checked.length > 0
-              ? <Button key="delete-checked" variant="primary" label={`${VERB[tab]} checked (${count(checked.length)})${showsSize ? ` · ${size(sumKb(checked))}` : ''}`}
-                onPress={() => act.ask(pendingBatch(checked))} />
-              : hasChecks && <Text dimColor>Tick items to delete several at once.</Text>}
+            {hasChecks && (
+              <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+                {checked.length > 0
+                  ? <Button key="delete-checked" onPress={() => act.ask(pendingBatch(checked))}>
+                    <Text color="error" bold>{VERB[tab]} {count(checked.length)} checked{showsSize ? ` (${size(sumKb(checked))})` : ''}…</Text>
+                  </Button>
+                  : <Text dimColor>Tick items to delete several at once.</Text>}
+                <Button key="check-all" label={`Check all (${count(prunableIds.length)})`} onPress={() => act.checkAll(prunableIds)} />
+                <Button key="uncheck-all" label="Uncheck all" onPress={() => act.uncheckAll(prunableIds)} />
+              </Box>
+            )}
             {paging('')}
           </Box>
         </Box>

@@ -30,7 +30,9 @@ export type DeleteItem = { id: string; category: Category; name: string; path: s
 export type DeleteResult = { id: string; status: 'REMOVED' | 'SKIPPED'; reason: string; branch?: string | null; backup?: string | null }
 
 // A delete waiting on the confirm step. `flagged` items go one at a time and need `name` typed.
-export type Pending = { items: DeleteItem[]; sizeKb: number; flagged: boolean; unproven: Unproven[]; unprovenDigest?: string | null; unprovenCount?: number; fileCount?: number }
+// `lines`: a flagged row's would-be-lost checklist lines, as the row shows them.
+export type Pending = { items: DeleteItem[]; sizeKb: number; flagged: boolean; unproven: Unproven[]; unprovenDigest?: string | null; unprovenCount?: number; fileCount?: number
+  lines?: { glyph: '✓' | '✗' | '!' | '•'; text: string; sub?: string[] }[] }
 
 export type ScanState =
   | { kind: 'idle' }

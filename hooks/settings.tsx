@@ -63,7 +63,7 @@ export function drawSettings(ui: any, settings: DashboardSettings, discovered: s
     <Box flexDirection="column" gap={1}>
       <Box flexDirection="row" justifyContent="space-between">
         <Text bold>Settings</Text>
-        <Button key="close-settings" label="Done" variant="primary" onPress={act.close} />
+        <Button key="close-settings" label="Done" onPress={act.close} />
       </Box>
       <Text bold>Repos</Text>
       {settings.repos.length === 0 && <Text dimColor>No repos yet: pick one below or type a path.</Text>}

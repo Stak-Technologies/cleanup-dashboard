@@ -26,7 +26,7 @@ test('the pane shows each category from the scan files, on every surface', async
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface } as any)
     expect((await ui.find({ type: 'Text', text: /safe to delete now/ }))?.text).toBe('2 MB safe to delete now')
-    expect(await ui.find({ type: 'Text', text: '3 proven safe · 2 to check first · 1 kept' } as any)).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '3 safe · 2 to check first · 1 kept' } as any)).toBeDefined()
     expect(await buttonKeys(ui)).toContain('toggle-worktrees:app-merged')
     expect((await ui.find({ type: 'Text', text: /^✓ Safe to delete · already merged into staging/ }))?.text).toContain('· 2 MB · changed')
     expect(await ui.find({ type: 'Text', text: /uncommitted: M a.txt/ })).toBeUndefined()
@@ -34,7 +34,7 @@ test('the pane shows each category from the scan files, on every surface', async
     expect(await ui.find({ type: 'Text', text: /^! Check first · On trunk, but 1 uncommitted: M a.txt/ })).toBeDefined()
     for (const [key, id, reason] of [['tab-local_branches', 'local_branches:f/old', /already merged into staging/],
       ['tab-remote_branches', 'remote_branches:f/gone', /the remote no longer has this branch/],
-      ['tab-plans', 'plans:big-plan', /its worktree still exists \(w\)/], ['tab-tmux', 'tmux:ghost-mon', /helper left over from a session that is gone/]] as const) {
+      ['tab-plans', 'plans:big-plan', /its worktree still exists \(w\)/], ['tab-tmux', 'tmux:ghost-mon', /^✓ Safe to end · helper left over from a session that is gone/]] as const) {
       await ui.press({ key } as any)
       expect(await buttonKeys(ui)).toContain(`toggle-${id}`)
       expect(await ui.find({ type: 'Text', text: reason })).toBeDefined()
@@ -49,7 +49,7 @@ test('the verdict filter shows one kind of row at a time; Keep stays out of sigh
   await openPane($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
   const rowKeys = async () => (await buttonKeys(ui)).filter((k: string) => k.startsWith('toggle-'))
-  expect((await ui.find({ type: 'Button', key: 'filter-prune' } as any))?.props.label).toBe('✓ Safe to delete 1 · 2 MB')
+  expect((await ui.find({ type: 'Button', key: 'filter-prune' } as any))?.props.label).toBe('● ✓ Safe to delete 1 · 2 MB')
   expect(await rowKeys()).toEqual(['toggle-worktrees:app-merged'])
   await ui.press({ key: 'filter-flag' } as any)
   expect(await rowKeys()).toEqual(['toggle-worktrees:app-dirty'])
@@ -68,7 +68,7 @@ test('a row opens on its name; Expand all opens every row and Collapse all close
   expect(await whatItIs()).toBe(0)
   await ui.press({ key: 'toggle-worktrees:app-merged' } as any)
   expect(await whatItIs()).toBe(1)
-  expect(await ui.find({ type: 'Text', text: /^Deleting removes this folder only/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Deleting removes this folder, and its local branch name if it has one\./ })).toBeDefined()
   await ui.press({ key: 'toggle-worktrees:app-merged' } as any)
   expect(await whatItIs()).toBe(0)
   await ui.press({ key: 'tab-local_branches' } as any)
@@ -118,7 +118,12 @@ test('a scan in flight shows its progress; a failed one its error', async ($, on
   await $.command.run({ command: 'cleanup', args: '' } as any)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
   expect(await ui.find({ type: 'Text', text: /^scanning 4\/9/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Scanning… items appear when it finishes.' } as any)).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Scanning…' } as any)).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /safe to delete now/ })).toBeUndefined()
   await ui.press({ key: 'tab-plans' } as any)
   expect(await ui.find({ type: 'Text', text: /failed: ConfigError/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^The scan did not finish/ }))?.props.color).toBe('error')
+  expect(await ui.find({ type: 'Button', key: 'refresh' } as any)).toBeDefined()
   await ui.unmount()
 })

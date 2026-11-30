@@ -1,4 +1,4 @@
-import type { DeleteItem, DeleteResult, Pending, Proof, ScanRow, Scans, Unproven, Verdict } from '../types'
+import type { Category, DeleteItem, DeleteResult, Pending, Proof, ScanRow, Scans, Unproven, Verdict } from '../types'
 import { size } from './scan-runner'
 
 export const BACKUP_DAYS = 30
@@ -33,7 +33,7 @@ const trunk = (ref: string) => ref.replace(/^origin\//, '')
 const lastPart = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1)
-const more = (n: number) => (n > 0 ? ` +${count(n)} more` : '')
+const moreReasons = (n: number) => (n > 0 ? ` +${plural(n, 'more reason', 'more reasons')}` : '')
 export const tilde = (path: string) => path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~')
 
 function apply(rules: Rule[], text: string): string | null {
@@ -102,7 +102,7 @@ export function evidenceParts(row: ScanRow): string[] {
 const PROOF: Rule[] = [
   [/is an ancestor of (\S+)/, m => `All commits are already on ${trunk(m[1]!)}`],
   [/PR #(\d+) was merged into (\S+) at exactly this tip/, m => `Pull request #${m[1]} merged exactly this work into ${m[2]}`],
-  [/patch-identical to one on (\S+)/, m => `Every change is already in ${trunk(m[1]!)}, under different commit ids. The commits are also kept in a rescue ref.`],
+  [/patch-identical to one on (\S+)/, m => `Every change is already in ${trunk(m[1]!)}, under different commit ids. The commits are also saved in the repo, so they can be brought back.`],
   [/no uncommitted changes/, () => 'No unsaved edits'],
   [/^(\d+) changed tracked file\(s\), each identical .* to (.+)$/, m => `${m[1]} edited files, each identical to the copy on ${m[2]!.replace(/origin\//g, '')}`],
   [/no untracked files/, () => 'No new files that exist only here'],
@@ -124,7 +124,7 @@ export const proofSentence = (line: string) => apply(PROOF, line.replace(/^[A-Z]
 
 const UNPROVEN: Rule[] = [
   [/main checkout/, () => "This is the repo's main folder"],
-  [/locked with git worktree lock(.*)$/, m => `It is locked (git worktree lock)${m[1]}`],
+  [/locked with git worktree lock(.*)$/, m => `It is locked against removal${m[1]}`],
   [/in use: (.+) has its working folder inside/, m => `In use: ${m[1]} is working inside it`],
   [/could not check if in use: (.*)$/, m => `Could not check whether it is in use: ${m[1]}`],
   [/not a worktree of a configured repo|not in a configured repo/, () => 'Its repo is not listed in Settings, so nothing could be checked'],
@@ -246,7 +246,7 @@ export function goodToKnow(row: ScanRow): string[] {
 /** A flagged row's unproven list holds something no confirm overrides (in use, half-finished, too much data). */
 export const hasBlocker = (row: ScanRow) => (proofOf(row)?.unproven ?? []).some(isBlocker)
 
-const joined = (phrases: string[], sep = ', ') => phrases.slice(0, 2).join(sep) + more(phrases.length - 2)
+const joined = (phrases: string[], sep = ', ') => phrases.slice(0, 2).join(sep) + moreReasons(phrases.length - 2)
 
 /** Line 2 of a row: the one reason for its verdict, in plain words. */
 export function reasonPhrase(row: ScanRow): string {
@@ -273,7 +273,7 @@ export function reasonPhrase(row: ScanRow): string {
   const phrases = parts.map(evidencePhrase)
   if (verdict === 'keep') {
     const causes = phrases.filter((_, i) => KEEP_CAUSE.test(parts[i]!))
-    if (causes.length) return causes[0] + more(causes.length - 1)
+    if (causes.length) return causes[0] + moreReasons(causes.length - 1)
   }
   const unfinished = row.category === 'plans' && phrases[0] === 'nothing is using it' && /^(it is not marked finished|no status recorded)$/.test(phrases[1] ?? '')
   return joined(phrases, unfinished ? ', but ' : ', ')
@@ -293,7 +293,8 @@ export function pendingOne(row: ScanRow, sub?: { path: string; size_kb: number }
   const flagged = !sub && shownVerdict(row) === 'flag'
   return { items: [deleteItem(row, sub?.path)], sizeKb: sub ? sub.size_kb : row.category === 'tmux' ? 0 : row.size_kb ?? 0, flagged,
     unproven: flagged ? proofOf(row)?.unproven ?? [] : [], unprovenDigest: flagged ? proofOf(row)?.digest ?? null : null,
-    unprovenCount: flagged ? proofOf(row)?.unproven_count : undefined, fileCount: flagged ? proofOf(row)?.file_count : undefined }
+    unprovenCount: flagged ? proofOf(row)?.unproven_count : undefined, fileCount: flagged ? proofOf(row)?.file_count : undefined,
+    ...(flagged ? { lines: checklist(row).filter(l => l.glyph === '✗' || l.glyph === '!') } : {}) }
 }
 
 /** Unproven things no confirm can override (in use, half-finished, too much data to back up). */
@@ -327,6 +328,64 @@ export function applyResults(scans: Scans, pending: Pending, results: DeleteResu
   return { ...scans, rows }
 }
 
+// --- what an action does: the same words on a row, the batch button and the confirm screen ------------------
+
+export const VERB: Record<Category, string> = { worktrees: 'Delete', local_branches: 'Delete', remote_branches: 'Delete', plans: 'Trash', tmux: 'End' }
+const VERB_ING: Record<Category, string> = { worktrees: 'Deleting', local_branches: 'Deleting', remote_branches: 'Deleting', plans: 'Trashing', tmux: 'Ending' }
+const NOUN: Record<Category, [string, string]> = {
+  worktrees: ['worktree', 'worktrees'], local_branches: ['branch name', 'branch names'], remote_branches: ['remote branch', 'remote branches'],
+  plans: ['plan', 'plans'], tmux: ['tmux session', 'tmux sessions'],
+}
+
+const REMOVES: Record<Category, string> = {
+  worktrees: 'Deleting removes this folder, and its local branch name if it has one.',
+  local_branches: 'Deleting removes the local branch name only.',
+  remote_branches: 'This pane never deletes remote branches.',
+  plans: 'Moves everything except the top-level .md notes to the macOS Trash.',
+  tmux: 'Ends the session and everything running in it; its helper sessions end first.',
+}
+const RECHECKS: Record<Category, string> = {
+  worktrees: 'It is checked again right before it goes; if anything changed it is left alone.',
+  local_branches: 'It is refused if the branch moved since this scan.',
+  remote_branches: '',
+  plans: 'It is checked again first.',
+  tmux: 'It is checked again first and skipped if someone is attached or it turns out to be busy.',
+}
+
+/** The sentence under a row and under the confirm title: what pressing its action does. */
+export function whatItDoes(category: Category, verdict: Verdict, isBlocked = false): string {
+  if (verdict === 'keep') return 'Kept items cannot be deleted from here.'
+  if (verdict === 'flag' && (category === 'worktrees' || category === 'local_branches')) {
+    return isBlocked ? 'This cannot be deleted from here.'
+      : `To delete it anyway, press Review. You see everything that would be lost and type the name. A backup is saved first and kept ${BACKUP_DAYS} days.`
+  }
+  return `${REMOVES[category]} ${RECHECKS[category]}`.trim()
+}
+
+/** The confirm button's words: a verb and what it acts on ("Delete 887 branch names", "End stak-dev-3000"). */
+export function actionLabel(pending: Pending): string {
+  const [first] = pending.items
+  if (!first) return 'Delete'
+  if (first.sub) return 'Trash folder'
+  const n = pending.items.length
+  if (n === 1 && first.category === 'tmux') return `End ${first.name}`
+  if (n === 1 && first.category === 'plans') return 'Trash plan'
+  return `${VERB[first.category]} ${plural(n, ...NOUN[first.category])}`
+}
+
+function confirmTitle(pending: Pending): string {
+  const [first] = pending.items
+  if (!first) return ''
+  const sized = (first.category === 'worktrees' || first.category === 'plans') && pending.sizeKb > 0 ? ` (${size(pending.sizeKb)})` : ''
+  if (first.sub) return `Trash folder ${first.sub} of plan ${first.name}${sized}?`
+  if (pending.items.length === 1) return `${VERB[first.category]} ${NOUN[first.category][0]} ${first.name}${sized}?`
+  return `${actionLabel(pending)}${sized}?`
+}
+
+const TRASH_NOTE = 'Plan folders go to the macOS Trash; that frees no space until the Trash is emptied. Top-level plan markdown is kept.'
+const TMUX_WARNING = 'Ending it stops everything running in it. Nothing is saved first. This cannot be undone.'
+const PUT_BACK = 'It goes to the macOS Trash; you can put it back from there.'
+
 // A Check all batch can hold hundreds of items; listing every name would pass the engine's tree size cap.
 const LISTED_ITEMS = 20
 
@@ -335,37 +394,56 @@ type ConfirmActions = { confirm: (typed?: string) => Promise<unknown>; cancel: (
 export function drawConfirm(ui: any, pending: Pending, isDeleting: boolean, note: string | null, act: ConfirmActions) {
   const { Box, Text, Button, Input } = ui
   const [first] = pending.items
-  const trash = pending.items.some(i => i.category === 'plans')
+  const category = first?.category ?? 'worktrees'
   const blocked = blockers(pending.unproven)
-  const hidden = (pending.unprovenCount ?? pending.unproven.length) - pending.unproven.length
+  const lost = pending.lines ?? pending.unproven.map(u => ({ glyph: '✗' as const, text: describeUnproven(u), sub: undefined }))
+  const isManyRepos = new Set(pending.items.map(i => i.repo)).size > 1
+  const listed = pending.items.length > 1 ? pending.items.slice(0, LISTED_ITEMS) : []
   return (
     <Box flexDirection="column" gap={1}>
-      <Text bold>{pending.flagged ? `Delete flagged ${first?.name}?` : `Delete ${pending.items.length} item${pending.items.length === 1 ? '' : 's'} (${size(pending.sizeKb)})?`}</Text>
-      {pending.items.slice(0, LISTED_ITEMS).map(i => <Text key={`pending-${i.id}${i.sub ?? ''}`}>· {i.name}{i.sub ? ` / ${i.sub}` : ''}</Text>)}
-      {pending.items.length > LISTED_ITEMS && <Text>+{count(pending.items.length - LISTED_ITEMS)} more</Text>}
-      {trash && <Text dimColor wrap="wrap">Plan folders go to the macOS Trash; that frees no space until the Trash is emptied. Top-level plan markdown is kept.</Text>}
+      <Text bold>{confirmTitle(pending)}</Text>
+      {category === 'plans' ? <Text dimColor wrap="wrap">{TRASH_NOTE}</Text> : <Text dimColor wrap="wrap">{whatItDoes(category, 'prune')}</Text>}
+      {category === 'tmux' && <Text color="error" bold wrap="wrap">{TMUX_WARNING}</Text>}
+      {listed.length > 0 && (
+        <Box flexDirection="column">
+          {listed.map(i => <Text key={`pending-${i.id}${i.sub ?? ''}`}>· {i.name}{i.sub ? ` / ${i.sub}` : ''}{isManyRepos && i.repo ? ` (${i.repo.split('/').pop()})` : ''}</Text>)}
+          {pending.items.length > LISTED_ITEMS && <Text>+{count(pending.items.length - LISTED_ITEMS)} more</Text>}
+        </Box>
+      )}
       {pending.flagged && blocked.length > 0 && (
-        <Box flexDirection="column" gap={1}>
-          <Text color="red" wrap="wrap">This cannot be deleted from here:</Text>
-          {blocked.map((u, n) => <Text key={`blocked-${n}`} wrap="wrap">  {u.check} · {describeUnproven(u)}</Text>)}
+        <Box flexDirection="column">
+          <Text color="error" wrap="wrap">This cannot be deleted from here:</Text>
+          {blocked.map((u, n) => <Text key={`blocked-${n}`} wrap="wrap">  ✗ {describeUnproven(u)}</Text>)}
         </Box>
       )}
       {pending.flagged && blocked.length === 0 && (
         <Box flexDirection="column" gap={1}>
-          <Text color="yellow" wrap="wrap">Not proven safe. These would be lost without the backup:</Text>
-          {pending.unproven.map((u, n) => <Text key={`unproven-${n}`} wrap="wrap">  {u.check} · {describeUnproven(u)}</Text>)}
-          {hidden > 0 && <Text wrap="wrap">  +{hidden} more not shown</Text>}
-          <Text dimColor wrap="wrap">{backupLine(pending)}</Text>
-          <Input key="confirm-name" label={`Type ${first?.name} to delete it`} placeholder={first?.name} submitLabel="delete"
-            onSubmit={(text: string) => act.confirm(text.trim())} />
+          <Box flexDirection="column">
+            <Text color="warning" wrap="wrap">Not proven safe. What would be lost:</Text>
+            {lost.map((l, n) => (
+              <Box key={`lost-${n}`} flexDirection="column">
+                <Text wrap="wrap">  {l.glyph} {l.text}</Text>
+                {(l.sub ?? []).map(s => <Text dimColor wrap="wrap">      · {s}</Text>)}
+              </Box>
+            ))}
+          </Box>
+          {category === 'plans' && <Text wrap="wrap">{PUT_BACK}</Text>}
+          {(category === 'worktrees' || category === 'local_branches') && <Text dimColor wrap="wrap">{backupLine(pending)}</Text>}
+          {!isDeleting && (
+            <Input key="confirm-name" label={`Type ${first?.name} to ${VERB[category].toLowerCase()} it`} placeholder={first?.name} submitLabel={VERB[category].toLowerCase()}
+              onSubmit={(text: string) => act.confirm(text.trim())} />
+          )}
         </Box>
       )}
-      {note && <Text color="red" wrap="wrap">{note}</Text>}
-      <Box flexDirection="row" gap={1}>
-        {!pending.flagged && <Button key="confirm-delete" variant="primary" label={isDeleting ? 'Deleting…' : 'Delete'} onPress={() => act.confirm()} />}
-        <Button key="cancel-delete" label="Cancel" onPress={act.cancel} />
-      </Box>
-      <Text dimColor wrap="wrap">Each item is proven again right before it goes; anything that changed is skipped and left alone.</Text>
+      {note && <Text color="error" wrap="wrap">{note}</Text>}
+      {isDeleting
+        ? <Text wrap="wrap">{`${VERB_ING[category]} ${count(pending.items.length)}… each is checked again first. This cannot be stopped now.`}</Text>
+        : (
+          <Box flexDirection="row" gap={1}>
+            {!pending.flagged && <Button key="confirm-delete" variant="primary" label={actionLabel(pending)} onPress={() => act.confirm()} />}
+            <Button key="cancel-delete" label="Cancel" onPress={act.cancel} />
+          </Box>
+        )}
     </Box>
   )
 }
