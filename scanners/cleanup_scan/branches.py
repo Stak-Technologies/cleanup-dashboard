@@ -2,7 +2,7 @@
 import subprocess
 from pathlib import Path
 
-from . import gh
+from . import gh, proof
 from .cache import Cached, fingerprint
 from .worktrees import run, worktree_list
 
@@ -82,7 +82,7 @@ def _is_ancestor(repo, a, b):
     return run(["git", "merge-base", "--is-ancestor", a, b], cwd=repo)[0] == 0
 
 
-def repo_branches(repo, integration, gh_command, out_dir, cached, progress, remote_names):
+def repo_branches(repo, integration, gh_command, out_dir, cached, progress, remote_names, prover=None):
     refs = _refs(repo)
     shas = {name: sha for name, sha, _ in refs}
     present = [b for b in integration if f"refs/remotes/origin/{b}" in shas]
@@ -136,6 +136,11 @@ def repo_branches(repo, integration, gh_command, out_dir, cached, progress, remo
         result = classify_branch(facts)
         if result is None:
             continue
+        if kind == "local" and prover is not None:
+            prs_here = [p for p in prover.prs or [] if p["headRefOid"] == tip]
+            facts["proof"] = cached.get(f"{repo}\0proof\0{tip}", fingerprint(
+                tip=tip, refs=prover.refs, fetch=prover.fetch_error, prs=[prover.prs_complete, prs_here]),
+                lambda tip=tip: _branch_proof(prover, tip), count=False)
         verdict, evidence = result
         items.append({"id": f"{repo}\0{ref}", "category": f"{kind}_branches", "repo": repo, "name": name,
                       "path": None, "branch": name, "head": tip, "size_kb": None, "mtime": when,
@@ -143,6 +148,12 @@ def repo_branches(repo, integration, gh_command, out_dir, cached, progress, remo
     note = {"repo": repo, "trunk": trunk_ref, "gh_error": prs.get("error"), "gh_complete": prs.get("complete"),
             "remote_checked": remote_names is not None}
     return items, note
+
+
+def _branch_proof(prover, tip):
+    line, unproven = proof.check_commits(prover, tip)
+    return proof.summary({"verdict": "flag" if unproven else "prune", "proofs": [line] if line else [],
+                          "unproven": unproven})
 
 
 def scan_category(config, out_dir, progress):
@@ -153,14 +164,18 @@ def scan_category(config, out_dir, progress):
     progress.total(0)
     gh.prefetch(config, out_dir)
     present = [r["path"] for r in config["repos"] if Path(r["path"]).is_dir()]
+    by_path = {r["path"]: r for r in config["repos"]}
     with ThreadPoolExecutor(max_workers=8) as pool:
         remote_heads = dict(zip(present, pool.map(_remote_heads, present)))
+        provers = dict(zip(present, pool.map(lambda p: proof.Repo(
+            p, by_path[p]["integration_branches"], config, out_dir, fetch_fresh_secs=None, gh_ttl=gh.TTL_SECS), present)))
     for repo_cfg in config["repos"]:
         if not Path(repo_cfg["path"]).is_dir():
             repos_out.append({"repo": repo_cfg["path"], "error": "repo folder not found"})
             continue
         found, note = repo_branches(repo_cfg["path"], repo_cfg["integration_branches"], config["gh_command"],
-                                    out_dir, cached, progress, remote_heads[repo_cfg["path"]])
+                                    out_dir, cached, progress, remote_heads[repo_cfg["path"]],
+                                    provers[repo_cfg["path"]])
         items += found
         repos_out.append(note)
     cached.save()

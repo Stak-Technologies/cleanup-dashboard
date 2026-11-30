@@ -318,7 +318,7 @@ def scan_category(config, out_dir, progress):
     gh.prefetch(config, out_dir)
     with ThreadPoolExecutor(max_workers=8) as pool:
         provers = dict(zip([r["path"] for r, _ in plan], pool.map(lambda r: proof.Repo(
-            r["path"], r["integration_branches"], config, out_dir, gh_ttl=gh.TTL_SECS), [r for r, _ in plan])))
+            r["path"], r["integration_branches"], config, out_dir, fetch_fresh_secs=None, gh_ttl=gh.TTL_SECS), [r for r, _ in plan])))
     env = proof.Environment(provers.values())
     progress.total(sum(len(wts) for _, wts in plan))
     today = datetime.date.today()

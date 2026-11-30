@@ -72,13 +72,23 @@ def fetch(repo, out_dir, fresh_secs=FETCH_FRESH_SECS):
 
 class Repo:
     def __init__(self, repo, integration, config, out_dir, fetch_fresh_secs=FETCH_FRESH_SECS, gh_ttl=0):
+        """`fetch_fresh_secs=None` is the scan's read-only mode: no fetch; instead each origin/<branch> counts only
+        if it equals the remote's live sha (ls-remote), so a stale ref can never vouch for anything."""
         self.path, self.integration, self.out_dir = repo, list(integration), out_dir
-        self.fetch_error = fetch(repo, out_dir, fetch_fresh_secs)
-        self.refs = {}
+        self.refs, self.notes = {}, []
+        live = None
+        if fetch_fresh_secs is None:
+            self.fetch_error, live = _live_heads(repo)
+        else:
+            self.fetch_error = fetch(repo, out_dir, fetch_fresh_secs)
         for name in self.integration:
             rc, out, _ = git(repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{name}^{{commit}}")
-            if rc == 0:
-                self.refs[f"origin/{name}"] = out.strip()
+            if rc != 0:
+                continue
+            if live is not None and live.get(name) != out.strip():
+                self.notes.append(f"origin/{name} differs from the remote; refresh to use it")
+                continue
+            self.refs[f"origin/{name}"] = out.strip()
         prs = gh.pr_list(repo, config["gh_command"], out_dir, ttl=gh_ttl)
         self.prs, self.prs_complete, self.prs_error = prs.get("prs"), prs.get("complete"), prs.get("error")
         self._trees = {}
@@ -88,7 +98,7 @@ class Repo:
         return next((w for w in self.worktrees if norm(w["path"]) == norm(path)), None)
 
     def tree(self, ref):
-        """{path: (mode, blob)} of ref's tree."""
+        """{path: (mode, blob)} of the tree of `ref` (a sha, so a later fetch cannot change the answer)."""
         if ref not in self._trees:
             _, out, _ = git(self.path, "ls-tree", "-r", "-z", "--full-tree", ref)
             entries = {}
@@ -102,11 +112,23 @@ class Repo:
 
     def in_integration(self, rel, mode, blob):
         """The integration ref holding exactly this file, or None. `blob` None means 'absent'."""
-        for ref in self.refs:
-            have = self.tree(ref).get(rel)
+        for ref, sha in self.refs.items():
+            have = self.tree(sha).get(rel)
             if (have is None and blob is None) or (have is not None and have == (mode, blob)):
                 return ref
         return None
+
+
+def _live_heads(repo):
+    try:
+        done = subprocess.run(["git", "ls-remote", "--heads", "origin"], cwd=repo, capture_output=True, text=True,
+                              timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return f"could not reach the remote: {err}", None
+    if done.returncode != 0:
+        return f"could not reach the remote: {done.stderr.strip()[:200]}", None
+    return None, {line.split("\trefs/heads/", 1)[1]: line.split("\t", 1)[0]
+                  for line in done.stdout.splitlines() if "\trefs/heads/" in line}
 
 
 # --- A: committed work is upstream -----------------------------------------------------------------------
@@ -130,7 +152,8 @@ def check_commits(r, tip):
     if r.fetch_error:
         return None, [{"check": "fetch", "reason": r.fetch_error}]
     if not r.refs:
-        return None, [{"check": "A", "reason": "no origin/" + " or origin/".join(r.integration) + " to compare with"}]
+        return None, [{"check": "A", "reason": "; ".join(r.notes) or
+                       "no origin/" + " or origin/".join(r.integration) + " to compare with"}]
     for ref, sha in r.refs.items():
         if git(r.path, "merge-base", "--is-ancestor", tip, sha)[0] == 0:
             return f"A: tip {tip[:8]} is an ancestor of {ref}", []
