@@ -42,8 +42,8 @@ on or off. Settings are saved to `~/.config/cleanup-dashboard/config.json`; see
 
 ## Deleting
 
-- **delete** on a row, **Delete checked** for the rows you ticked, or **Delete all prune** for every prune
-  row in the tab. A flagged row never joins a batch.
+- **Delete** on a safe row, **Review…** on a flagged one, or tick safe rows (**Check all** ticks every one in
+  the tab) and press **Delete checked**. A flagged row never joins a batch.
 - Every item is proven again right before it goes (after a fresh `git fetch`), and pinned: if its HEAD or
   any of its files changed since, it is skipped and left alone. The pane reports each item as removed or
   skipped with the reason.

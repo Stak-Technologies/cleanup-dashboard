@@ -706,4 +706,5 @@ def summary(result, limit=LISTED_MAX):
     return {"verdict": result["verdict"], "proofs": result.get("proofs", []),
             "unproven": result["unproven"][:limit], "unproven_count": len(result["unproven"]),
             "file_count": sum(1 for u in result["unproven"] if u.get("path") and not os.path.isabs(u["path"])),
+            "commit_count": sum(1 for u in result["unproven"] if u.get("sha")),
             "digest": unproven_digest(result["unproven"])}

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
-import type { Category, DeleteResult, Pending, ScanCategory, Scans, DashboardSettings, View } from '../types'
+import type { Category, DeleteResult, Pending, ScanCategory, Scans, DashboardSettings, VerdictFilter, View } from '../types'
 import { applyResults } from './confirm'
 import { rowsFromDoc, scanCategories, scanState } from './scan-runner'
 import type { DoneMarker, ProgressFile } from './scan-runner'
@@ -17,14 +17,14 @@ const SCAN_CATEGORIES: ScanCategory[] = ['worktrees', 'branches', 'plans', 'tmux
 const per = <T,>(value: () => T) => Object.fromEntries(SCAN_CATEGORIES.map(c => [c, value()])) as Record<ScanCategory, T>
 const EMPTY_SCANS: Scans = { rows: per(() => []), states: per(() => ({ kind: 'idle' as const })), seen: per(() => null), generatedAt: per(() => null), notes: per(() => null) }
 const DEFAULT_VIEW: View = { tab: 'worktrees', isSettings: false, discovered: [], isFinding: false, findNote: null,
-  checked: [], pending: null, results: {}, isDeleting: false, deleteNote: null, offset: 0 }
+  checked: [], pending: null, results: {}, isDeleting: false, deleteNote: null, offset: 0, filter: null, expandAll: false, toggled: [] }
 // Deletes re-prove each item (a fetch per repo) and a tmux kill waits out a CPU sample: the ten-minute cap $.process.run allows.
 const DELETE_TIMEOUT_MS = 10 * 60_000
 
 // Change a tag when that value's shape changes: it declines what an earlier version stored.
 const scans = atom({ plugin: 'cleanup-dashboard', key: 'scans' } as const, EMPTY_SCANS, { shape: 'scans-1' })
 const settingsAtom = atom({ plugin: 'cleanup-dashboard', key: 'settings' } as const, DEFAULT_SETTINGS, { shape: 'settings-1' })
-const view = atom({ plugin: 'cleanup-dashboard', key: 'view' } as const, DEFAULT_VIEW, { shape: 'view-3' })
+const view = atom({ plugin: 'cleanup-dashboard', key: 'view' } as const, DEFAULT_VIEW, { shape: 'view-4' })
 
 let home = ''
 let sessionCwd = ''
@@ -233,7 +233,15 @@ export const register: Register = on => {
       })
     }
     return drawPane(ui, s, settings, v, now, {
-      tab: (c: Category) => update($, view, old => ({ ...old, tab: c, offset: 0 })),
+      tab: (c: Category) => update($, view, old => ({ ...old, tab: c, offset: 0, filter: null, toggled: [], expandAll: false })),
+      filter: (f: VerdictFilter) => update($, view, old => ({ ...old, filter: f, offset: 0, toggled: [] })),
+      toggle: (id: string) => update($, view, old => ({ ...old, toggled: old.toggled.includes(id) ? old.toggled.filter(x => x !== id) : [...old.toggled, id] })),
+      expandAll: (isOpen: boolean) => update($, view, old => ({ ...old, expandAll: isOpen, toggled: [] })),
+      checkAll: (ids: string[]) => update($, view, old => ({ ...old, checked: [...new Set([...old.checked, ...ids])] })),
+      uncheckAll: (ids: string[]) => update($, view, old => {
+        const drop = new Set(ids)
+        return { ...old, checked: old.checked.filter(id => !drop.has(id)) }
+      }),
       page: (offset: number) => update($, view, old => ({ ...old, offset })),
       refresh: async () => void startScans($, true),
       settings: () => update($, view, old => ({ ...old, isSettings: true })),

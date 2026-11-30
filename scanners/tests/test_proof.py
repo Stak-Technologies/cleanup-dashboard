@@ -575,6 +575,8 @@ def test_ut09_unproven_commits_list_sha_subject_and_files(tmp_path):
     result = prove_one(f, tmp_path, wt_target(p))
     [item] = [u for u in result["unproven"] if u["check"] == "A"]
     assert item["sha"] == sha and item["subject"] == "unmerged work" and item["files"] == ["new.txt"]
+    summary = proof.summary(result, limit=0)
+    assert (summary["unproven"], summary["commit_count"], summary["file_count"]) == ([], 1, 0)
 
 
 def test_ut09_local_branch_merged_into_staging_is_prune(tmp_path):

@@ -37,10 +37,12 @@ test('never scanned: idle', async () => {
   expect(scanState({ done: null, progress: null, logSize: null }, null, NOW).state).toEqual({ kind: 'idle' })
 })
 
-test('scan output rows drop their facts but the proof and largest sub-folders, and surface repo errors', async () => {
+test('scan output rows keep only the facts the pane draws, and surface repo errors', async () => {
+  const gate = { allowed: true, blockers: [], hints: ['no status recorded'] }
   const doc = rowsFromDoc(JSON.stringify({ generated_at: 7, repos: [{ repo: '/r', gh_error: 'gh unavailable: x' }],
-    items: [{ id: 'a', category: 'worktrees', repo: '/r', name: 'a', path: '/a', branch: 'b', head: 'h', size_kb: 1, mtime: 1, verdict: 'prune', evidence: 'e', facts: { big: 1, proof: { verdict: 'prune' }, largest: [] } }] }))
-  expect(doc.rows[0]!.facts).toEqual({ proof: { verdict: 'prune' }, largest: [] })
+    items: [{ id: 'a', category: 'worktrees', repo: '/r', name: 'a', path: '/a', branch: 'b', head: 'h', size_kb: 1, mtime: 1, verdict: 'prune', evidence: 'e',
+      facts: { big: 1, proof: { verdict: 'prune' }, largest: [], gate, cmd: 'claude', cwd: '~/code/x', pid: 9 } }] }))
+  expect(doc.rows[0]!.facts).toEqual({ proof: { verdict: 'prune' }, largest: [], gate, cmd: 'claude', cwd: '~/code/x' })
   expect(doc.generatedAt).toBe(7)
   expect(doc.note).toBe('gh unavailable: x')
   expect(rowsFromDoc('{oops').note).toBe('scan output unreadable')

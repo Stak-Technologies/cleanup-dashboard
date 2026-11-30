@@ -22,7 +22,7 @@ export type ScanRow = {
 
 // The delete proof a worktree or local-branch row carries (scanners/cleanup_scan/proof.py `summary`).
 export type Unproven = { check: string; reason: string; path?: string; sha?: string; subject?: string; files?: string[]; hard?: boolean }
-export type Proof = { verdict: 'prune' | 'flag'; proofs: string[]; unproven: Unproven[]; unproven_count: number; file_count?: number; digest?: string }
+export type Proof = { verdict: 'prune' | 'flag'; proofs: string[]; unproven: Unproven[]; unproven_count: number; file_count?: number; commit_count?: number; digest?: string }
 
 // One item of `cleanup_scan remove --items`: a scan row's identity plus, for a flagged item, the typed name and the
 // unproven list (and its digest) the user confirmed on; the backend skips it if the fresh list holds anything else.
@@ -71,7 +71,14 @@ export type View = {
   isDeleting: boolean
   deleteNote: string | null
   offset: number
+  // The verdict filter; null = the first that has rows.
+  filter: VerdictFilter | null
+  expandAll: boolean
+  // Row ids whose open state differs from expandAll.
+  toggled: string[]
 }
+
+export type VerdictFilter = 'prune' | 'flag' | 'keep'
 
 declare module 'claude-code' {
   interface PluginState {

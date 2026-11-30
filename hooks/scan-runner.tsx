@@ -53,8 +53,8 @@ export function size(kb: number | null): string {
   return `${kb} KB`
 }
 
-/** Rows of a `<category>.json` document. Facts are dropped except the delete proof and a plan's largest
- * sub-folders, which the pane draws; the rest would only fill the store. */
+/** Rows of a `<category>.json` document. Facts are dropped except the ones the pane draws (the delete proof, a plan's
+ * largest sub-folders and gate, a tmux session's command and folder); the rest would only fill the store. */
 export function rowsFromDoc(text: string): { rows: ScanRow[]; generatedAt: number | null; note: string | null } {
   try {
     const doc = JSON.parse(text)
@@ -70,6 +70,9 @@ function keptFacts(facts: Record<string, unknown> | undefined): Record<string, u
   const kept: Record<string, unknown> = {}
   if (facts?.proof) kept.proof = facts.proof
   if (Array.isArray(facts?.largest)) kept.largest = facts.largest
+  if (facts?.gate) kept.gate = facts.gate
+  if (typeof facts?.cmd === 'string') kept.cmd = facts.cmd
+  if (typeof facts?.cwd === 'string') kept.cwd = facts.cwd
   return kept
 }
 
