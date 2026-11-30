@@ -22,10 +22,11 @@ def plan(tmp_path):
     return root, p
 
 
-def test_ut08_sub_folder_pick_is_only_that_path(tmp_path):
+def test_ut08_sub_folder_pick_is_only_that_path_and_needs_its_gate(tmp_path):
     root, p = plan(tmp_path)
-    assert delete.plan_delete_targets(root, p, "sessions/big-run", SHUT) == {
+    assert delete.plan_delete_targets(root, p, "sessions/big-run", OPEN) == {
         "targets": [str(p / "sessions/big-run")], "refused": None}
+    assert delete.plan_delete_targets(root, p, "sessions/big-run", SHUT)["refused"] == "worktree still exists: /w"
 
 
 def test_ut08_whole_folder_needs_the_gate_and_keeps_top_level_markdown(tmp_path):
@@ -82,3 +83,38 @@ def test_it04_whole_plan_refused_while_a_recorded_worktree_exists(tmp_path):
     [out] = delete.remove(load_config(cfg_path), [{"category": "plans", "id": str(p), "path": str(p)}],
                           tmp_path / "out", tmp_path / "state")
     assert out["status"] == "SKIPPED" and "worktree still exists" in out["reason"] and (p / "sessions").exists()
+
+
+def test_it04_m3_sub_folder_refused_while_a_recorded_worktree_exists(tmp_path):
+    root, p = plan(tmp_path)
+    wt = tmp_path / "still-here"
+    wt.mkdir()
+    (p / "sessions/execution-log.md").write_text(f"worktree={wt}\n")
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(json.dumps({"plan_root": str(root), "repos": []}))
+    [out] = delete.remove(load_config(cfg_path), [{"category": "plans", "id": str(p), "path": str(p), "sub": "sessions/big-run"}],
+                          tmp_path / "out", tmp_path / "state")
+    assert out["status"] == "SKIPPED" and "worktree still exists" in out["reason"] and (p / "sessions/big-run").exists()
+
+
+def test_it04_m3_sub_folder_refused_while_its_tmux_lane_is_live(tmp_path, monkeypatch):
+    import subprocess
+    import fixtures
+    root, p = plan(tmp_path)
+    sock = fixtures.short_tmux_dir()
+    monkeypatch.setenv("TMUX_TMPDIR", str(sock))
+    monkeypatch.delenv("TMUX", raising=False)
+    lanes = tmp_path / "lanes"
+    lanes.mkdir()
+    (lanes / "plan-lane.json").write_text(json.dumps({"session": "plan-lane", "log": str(p / "sessions/plan-lane.log")}))
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(json.dumps({"plan_root": str(root), "repos": [], "tmux": {"lane_state_dir": str(lanes)}}))
+    assert subprocess.run(["tmux", "new-session", "-d", "-s", "plan-lane", "sleep 600"]).returncode == 0
+    try:
+        [out] = delete.remove(load_config(cfg_path), [{"category": "plans", "id": str(p), "path": str(p), "sub": "sessions/big-run"}],
+                              tmp_path / "out", tmp_path / "state")
+    finally:
+        subprocess.run(["tmux", "kill-server"], capture_output=True)
+        import shutil
+        shutil.rmtree(sock, ignore_errors=True)
+    assert out["status"] == "SKIPPED" and "tmux lane still running" in out["reason"] and (p / "sessions/big-run").exists()

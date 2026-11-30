@@ -64,6 +64,23 @@ def extra_states(f):
     git(repo, "fetch", "-q", "origin")
     (m / "y.txt").write_text("y\n")
     git(m, "add", "y.txt")
+    # DL-2: zero-net work whose commits exist nowhere else, as worktrees and as branches with no worktree.
+    r = pf.worktree(f, "reverted", start="staging")
+    git(r, "revert", "--no-edit", commit(r, "wip.py", "weeks of work\n", "WIP"))
+    o = pf.worktree(f, "ours-merge", start="staging")
+    git(o, "checkout", "-q", "-b", "f/side")
+    commit(o, "side.py", "side work\n", "side work")
+    git(o, "checkout", "-q", "f/ours-merge")
+    git(o, "merge", "-q", "-s", "ours", "--no-edit", "f/side")
+    git(o, "branch", "-D", "f/side")
+    git(repo, "branch", "-q", "f/parked", "staging")
+    git(r, "checkout", "-q", "f/parked")
+    git(r, "revert", "--no-edit", commit(r, "wip2.py", "more work\n", "WIP 2"))
+    git(r, "checkout", "-q", "f/reverted")
+    # Proven by patch and tree (A.2 + A.3): its commit must stay reachable through refs/cleanup-rescue.
+    s = pf.worktree(f, "squashed-one", start="staging")
+    commit(s, "z.txt", "z\n", "one commit, squash-merged")
+    pf.land_on_staging(f, {"z.txt": "z\n"}, "Squashed (#11)")
 
 
 def test_safe01_delete_all_prune_conserves_every_file_blob_and_commit(tmp_path):
@@ -83,9 +100,14 @@ def test_safe01_delete_all_prune_conserves_every_file_blob_and_commit(tmp_path):
     rows = json.loads((out / "worktrees.json").read_text())["items"]
     prune = [r for r in rows if r["facts"]["proof"]["verdict"] == "prune"]
     results = delete.remove(cfg, prune, out, tmp_path / "state")
+    assert jobs.run_scan("branches", config_path, out) == 0
+    branch_rows = [r for r in json.loads((out / "branches.json").read_text())["items"]
+                   if r["category"] == "local_branches" and r["facts"].get("proof", {}).get("verdict") == "prune"]
+    results += delete.remove(cfg, branch_rows, out, tmp_path / "state")
     removed = [r for r in results if r["status"] == "REMOVED"]
     assert len(removed) >= 8, results
     assert any(r["path"].endswith("unique-db") for r in rows if r["facts"]["proof"]["verdict"] == "flag")
+    assert any(r["path"].endswith("squashed-one") for r in prune), "the rescue-ref case must be deleted to be tested"
 
     integration = ["origin/staging", "origin/main"]
     reachable = set(git(repo, "rev-list", "--objects", *integration).split())
@@ -114,10 +136,11 @@ def test_safe01_delete_all_prune_conserves_every_file_blob_and_commit(tmp_path):
     lost_index = [(root, rel) for (root, rel), blob in before_index.items()
                   if blob not in reachable and blob not in surviving_blobs and not survives(root, rel, blob)]
     assert not lost_index, lost_index
-    after_commits = set(git(repo, "rev-list", "--all").split())
-    for sha in before_commits - after_commits:
-        in_integration = any(proof.git(repo, "merge-base", "--is-ancestor", sha, ref)[0] == 0
-                             or proof._merge_tree_is_noop(repo, ref, git(repo, "rev-parse", ref), sha)
-                             for ref in integration)
-        assert in_integration, f"commit {sha} is gone and its content is not on an integration branch"
+    # Commit survival is judged by reachability alone, never by the prover's own checks.
+    surviving_refs = git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin", "refs/heads",
+                         "refs/cleanup-rescue").split()
+    surviving_refs += [w["head"] for w in proof.worktree_entries(repo) if w["head"] and os.path.isdir(w["path"])]
+    reachable_commits = set(git(repo, "rev-list", *surviving_refs).split())
+    lost_commits = before_commits - reachable_commits
+    assert not lost_commits, [git(repo, "log", "-1", "--format=%h %s", sha) for sha in lost_commits]
     assert {r["path"] for r in prune if not os.path.exists(r["path"])}, "nothing was deleted, so nothing was tested"

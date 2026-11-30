@@ -2,10 +2,12 @@
 and fails where 04-p2-safe-delete.md says)."""
 import json
 import os
+import shutil
 import subprocess
 import time
 
 import pytest
+import fixtures
 import proof_fixtures as pf
 from fixtures import commit, git
 
@@ -310,6 +312,100 @@ def local_branch_unmerged(f):
     return {"category": "local_branches", "repo": str(f["repo"]), "branch": "f/side"}, "A"
 
 
+# --- red-team round 1 (DL-1, DL-2): each was REMOVED as prune on fd452c9 -----------------------------------
+
+def dotgit_folder_inside_a_tracked_folder(f):
+    """DL-1a: git never shows an entry named .git, so a plain folder of that name was invisible to B-D."""
+    pf.land_on_staging(f, {"src/app.py": "print(1)\n"}, "src")
+    p = pf.worktree(f, "x")
+    (p / "src/.git").mkdir()
+    (p / "src/.git/notes.txt").write_text("three weeks of design notes, only copy\n")
+    return wt_target(p), "D"
+
+
+def nested_repo_inside_a_tracked_path(f):
+    """DL-1b: the outer repo tracks vendor/lib's files, so its status is clean; the inner history is unique."""
+    pf.land_on_staging(f, {"vendor/lib/lib.py": "v2\n"}, "vendored lib")
+    p = pf.worktree(f, "x")
+    inner = p / "vendor/lib"
+    git(inner, "init", "-q", ".")
+    (inner / "lib.py").write_text("v1 with a local patch\n")
+    git(inner, "add", "lib.py")
+    git(inner, "commit", "-qm", "local patch history")
+    (inner / "lib.py").write_text("v2\n")
+    git(inner, "add", "lib.py")
+    git(inner, "commit", "-qm", "sync to v2")
+    assert git(p, "status", "--porcelain") == ""
+    return wt_target(p), "D"
+
+
+def nested_repo_inside_a_noise_folder(f):
+    """DL-1c: an editable dependency cloned under .venv/ with an unpushed commit."""
+    pf.land_on_staging(f, {".gitignore": pf.IGNORES + ".venv/\n"}, "ignore .venv")
+    p = pf.worktree(f, "x")
+    inner = p / ".venv/src/mylib"
+    inner.mkdir(parents=True)
+    git(inner, "init", "-q", ".")
+    commit(inner, "fix.py", "local fix, never pushed\n", "local fix")
+    return wt_target(p), "D"
+
+
+def work_committed_then_reverted(f):
+    """DL-2: the net change is zero, so merge-tree alone says nothing new; the WIP commit exists nowhere else."""
+    p = pf.worktree(f, "x")
+    work = commit(p, "feature.py", "def big_feature():\n    return 'weeks of work'\n", "WIP: big feature")
+    git(p, "revert", "--no-edit", work)
+    return wt_target(p), "A"
+
+
+def ours_merge_of_a_deleted_side_branch(f):
+    """DL-2: `merge -s ours` keeps the tree unchanged while the side branch's commit hangs off the merge only."""
+    p = pf.worktree(f, "x")
+    git(p, "checkout", "-q", "-b", "f/side")
+    commit(p, "side.py", "side work\n", "side branch work")
+    git(p, "checkout", "-q", "f/x")
+    git(p, "merge", "-q", "-s", "ours", "--no-edit", "f/side")
+    git(p, "branch", "-D", "f/side")
+    return wt_target(p), "A"
+
+
+def local_branch_committed_then_reverted(f):
+    repo = f["repo"]
+    git(repo, "checkout", "-q", "-b", "f/parked", "origin/staging")
+    work = commit(repo, "feature.py", "unique\n", "WIP: experiment")
+    git(repo, "revert", "--no-edit", work)
+    git(repo, "checkout", "-q", "staging")
+    return {"category": "local_branches", "repo": str(repo), "branch": "f/parked"}, "A"
+
+
+def local_branch_ours_merge(f):
+    repo = f["repo"]
+    git(repo, "checkout", "-q", "-b", "f/side", "origin/staging")
+    commit(repo, "side.py", "side work\n", "side work")
+    git(repo, "checkout", "-q", "-b", "f/merger", "origin/staging")
+    git(repo, "merge", "-q", "-s", "ours", "--no-edit", "f/side")
+    git(repo, "checkout", "-q", "staging")
+    git(repo, "branch", "-D", "f/side")
+    return {"category": "local_branches", "repo": str(repo), "branch": "f/merger"}, "A"
+
+
+def squash_of_two_commits_with_no_merged_pr(f):
+    """Content is on staging, but neither commit is patch-identical to the squash: A.3 alone no longer proves it."""
+    p = pf.worktree(f, "x")
+    commit(p, "s.txt", "one\n", "part 1")
+    commit(p, "s.txt", "one\ntwo\n", "part 2")
+    pf.land_on_staging(f, {"s.txt": "one\ntwo\n"}, "Squashed (#9)")
+    return wt_target(p), "A"
+
+
+def merge_commit_ahead_with_no_change(f):
+    """A merge commit in I..T fails A.2, so even a merge that changes nothing is flag (DL-2's ours-merge shape)."""
+    p = pf.worktree(f, "x", start="origin/staging")
+    pf.land_on_staging(f, {"s.txt": "s\n"}, "staging moves on")
+    git(p, "merge", "-q", "--no-ff", "-m", "merge staging", "origin/staging")
+    return wt_target(p), "A"
+
+
 def pf_git_env():
     from fixtures import GIT_ENV
     return GIT_ENV
@@ -324,7 +420,10 @@ CASES = [unmerged_commit, commit_after_pr_merge, pr_merged_into_plan_branch_at_t
          unique_db, canonical_env_is_a_symlink_into_the_worktree, canonical_folder_is_a_symlink_into_the_worktree,
          unique_file_in_a_noise_named_ignored_folder, nested_repo, nested_repo_inside_an_ignored_folder,
          symlink_into_it_from_another_checkout, rebase_in_progress, bisect_in_progress, locked_worktree,
-         canonical_checkout, fetch_failure, detached_pushed_but_unmerged, local_branch_unmerged]
+         canonical_checkout, fetch_failure, detached_pushed_but_unmerged, local_branch_unmerged,
+         dotgit_folder_inside_a_tracked_folder, nested_repo_inside_a_tracked_path, nested_repo_inside_a_noise_folder,
+         work_committed_then_reverted, ours_merge_of_a_deleted_side_branch, local_branch_committed_then_reverted,
+         local_branch_ours_merge, squash_of_two_commits_with_no_merged_pr, merge_commit_ahead_with_no_change]
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c.__name__ for c in CASES])
@@ -379,6 +478,7 @@ def test_ut09_ancestor_of_staging_is_prune_and_names_the_proof(tmp_path):
     result = prove_one(f, tmp_path, wt_target(p))
     assert result["verdict"] == "prune", result["unproven"]
     assert any("ancestor of origin/staging" in line for line in result["proofs"])
+    assert result["rescue"] is False
 
 
 def test_ut09_ancestor_of_main_only_is_prune(tmp_path):
@@ -389,14 +489,15 @@ def test_ut09_ancestor_of_main_only_is_prune(tmp_path):
     assert prove_one(f, tmp_path, wt_target(p))["verdict"] == "prune"
 
 
-def test_ut09_squash_merged_content_is_proven_by_merge_tree(tmp_path):
+def test_ut09_single_commit_squash_is_proven_by_cherry_and_merge_tree_and_needs_a_rescue_ref(tmp_path):
     f = pf.base_repo(tmp_path / "r")
     p = pf.worktree(f, "x")
-    commit(p, "s.txt", "one\n", "part 1")
-    commit(p, "s.txt", "one\ntwo\n", "part 2")
+    commit(p, "s.txt", "one\ntwo\n", "the work")
     pf.land_on_staging(f, {"s.txt": "one\ntwo\n"}, "Squashed (#9)")
     result = prove_one(f, tmp_path, wt_target(p))
-    assert result["verdict"] == "prune" and any("content is already in" in line for line in result["proofs"])
+    assert result["verdict"] == "prune", result["unproven"]
+    assert result["rescue"] is True
+    assert any("patch-identical" in line and "content is already in" in line for line in result["proofs"])
 
 
 def test_ut09_merged_pr_at_this_tip_into_staging_is_prune(tmp_path):
@@ -405,14 +506,7 @@ def test_ut09_merged_pr_at_this_tip_into_staging_is_prune(tmp_path):
     result = prove_one(f, tmp_path, target)
     assert result["verdict"] == "prune", result["unproven"]
     assert any("PR #5" in line for line in result["proofs"])
-
-
-def test_ut09_merge_commit_ahead_with_no_change_is_prune(tmp_path):
-    f = pf.base_repo(tmp_path / "r")
-    p = pf.worktree(f, "x", start="origin/staging")
-    pf.land_on_staging(f, {"s.txt": "s\n"}, "staging moves on")
-    git(p, "merge", "-q", "--no-ff", "-m", "merge staging", "origin/staging")
-    assert prove_one(f, tmp_path, wt_target(p))["verdict"] == "prune"
+    assert result["rescue"] is False
 
 
 def test_ut09_changed_and_untracked_files_equal_to_staging_are_proven(tmp_path):
@@ -487,3 +581,47 @@ def test_ut09_bulk_ignored_data_is_flagged_without_comparing(tmp_path, monkeypat
     monkeypatch.setattr(proof, "BULK_FILES", 3)
     result = prove_one(f, tmp_path, wt_target(p))
     assert result["verdict"] == "flag" and "bulk local data" in result["unproven"][0]["reason"]
+
+
+# --- M-2: a failed in-use probe is never a pass ------------------------------------------------------------
+
+REAL_TOOLS = {name: shutil.which(name) for name in ("git", "lsof")}
+
+
+def fake_bin(tmp_path, scripts, link=("git", "lsof")):
+    """A PATH holding real git (and lsof), plus shell stand-ins for the tool under test.
+    mock-justification: lsof and tmux are external tools; the stand-ins make them fail the way a broken install does."""
+    d = tmp_path / "bin"
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir()
+    for name in link:
+        (d / name).symlink_to(REAL_TOOLS[name])
+    for name, body in scripts.items():
+        (d / name).write_text("#!/bin/sh\n" + body + "\n")
+        (d / name).chmod(0o755)
+    return f"{d}:/bin"
+
+
+def test_safe02_m2_lsof_failing_or_missing_is_flag(tmp_path, monkeypatch):
+    f = pf.base_repo(tmp_path / "r")
+    p = pf.worktree(f, "x")
+    monkeypatch.setenv("TMUX_TMPDIR", str(fixtures.short_tmux_dir()))
+    for name, scripts, link in (("fails", {"lsof": "echo 'lsof: boom' >&2; exit 1"}, ("git",)), ("missing", {}, ("git",))):
+        monkeypatch.setenv("PATH", fake_bin(tmp_path, scripts, link))
+        result = prove_one(f, tmp_path, wt_target(p))
+        assert result["verdict"] == "flag", (name, result)
+        assert any(u["check"] == "E" and "could not check" in u["reason"] for u in result["unproven"]), (name, result["unproven"])
+
+
+def test_safe02_m2_tmux_error_is_flag_and_no_tmux_or_no_server_passes(tmp_path, monkeypatch):
+    f = pf.base_repo(tmp_path / "r")
+    p = pf.worktree(f, "x")
+    monkeypatch.setenv("TMUX_TMPDIR", str(fixtures.short_tmux_dir()))
+    assert prove_one(f, tmp_path, wt_target(p))["verdict"] == "prune", "no tmux server running is a pass"
+    monkeypatch.setenv("PATH", fake_bin(tmp_path, {"tmux": "echo 'protocol version mismatch' >&2; exit 1"}))
+    result = prove_one(f, tmp_path, wt_target(p))
+    assert result["verdict"] == "flag" and any("could not check" in u["reason"] for u in result["unproven"]), result
+    monkeypatch.setenv("PATH", fake_bin(tmp_path, {}))
+    result = prove_one(f, tmp_path, wt_target(p))
+    assert result["verdict"] == "prune", result["unproven"]
+    assert any("tmux is not installed" in line for line in result["proofs"]), result["proofs"]

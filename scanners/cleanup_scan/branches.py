@@ -141,7 +141,8 @@ def repo_branches(repo, integration, gh_command, out_dir, cached, progress, remo
         if kind == "local" and prover is not None and verdict != "keep":
             prs_here = [p for p in prover.prs or [] if p["headRefOid"] == tip]
             facts["proof"] = cached.get(f"{repo}\0proof\0{tip}", fingerprint(
-                tip=tip, refs=prover.refs, fetch=prover.fetch_error, prs=[prover.prs_complete, prs_here]),
+                tip=tip, refs=prover.refs, fetch=prover.fetch_error, prs=[prover.prs_complete, prs_here],
+                rules=proof.PROOF_RULES),
                 lambda tip=tip: _branch_proof(prover, tip), count=False)
         items.append({"id": f"{repo}\0{ref}", "category": f"{kind}_branches", "repo": repo, "name": name,
                       "path": None, "branch": name, "head": tip, "size_kb": None, "mtime": when,
@@ -152,7 +153,7 @@ def repo_branches(repo, integration, gh_command, out_dir, cached, progress, remo
 
 
 def _branch_proof(prover, tip):
-    line, unproven = proof.check_commits(prover, tip)
+    line, unproven, _ = proof.check_commits(prover, tip)
     return proof.summary({"verdict": "flag" if unproven else "prune", "proofs": [line] if line else [],
                           "unproven": unproven})
 

@@ -376,7 +376,7 @@ def scan_category(config, out_dir, progress):
         proof_wanted = []
         for w, (key, fp, _) in zip(records, wanted):
             has_link = Path(w["path"], ".git").exists()
-            proof_fp = fingerprint(item=fp, refs=prover.refs, fetch=prover.fetch_error, link=has_link,
+            proof_fp = fingerprint(item=fp, refs=prover.refs, fetch=prover.fetch_error, link=has_link, rules=proof.PROOF_RULES,
                                    prs=[prover.prs_complete, [p for p in prover.prs or [] if p["headRefOid"] == w["head"]]])
             proof_wanted.append((key + "\0proof", proof_fp, (lambda w=w: proof.prove_content(prover, w["path"], [proof.norm(w["path"])]))
                                  if has_link else (lambda: None)))

@@ -1,9 +1,12 @@
 """RT-06 (re-prove and pin at delete time), IT-03 (worktree deletes on the fixture states) and IT-08 (a flagged
 delete is backed up first and the backup restores; every delete is in the recovery log)."""
 import json
+import os
 import stat
 import subprocess
+import sys
 import tarfile
+
 
 import proof_fixtures as pf
 from conftest import write_config
@@ -117,23 +120,23 @@ def test_it03_worktree_deletes_on_the_fixture_states(tmp_path, repo_rw):
              for p in repo_rw["worktrees"].values()]
     results = {r["id"]: r for r in delete.remove(cfg, items, out, tmp_path / "state")}
     status = {name: results[str(p)]["status"] for name, p in repo_rw["worktrees"].items()}
-    assert {n for n, s in status.items() if s == "REMOVED"} == {
-        "merged", "squashed", "noise-only", "linker", "merge-commit-ahead", "husk"}
+    assert {n for n, s in status.items() if s == "REMOVED"} == {"merged", "squashed", "noise-only", "linker", "husk"}
     for name, p in repo_rw["worktrees"].items():
         if status[name] == "SKIPPED":
             assert results[str(p)]["reason"], name
             assert p.is_dir(), name
         elif name != "husk":
             assert not p.exists(), name
-    assert "detached-pushed" in status and status["detached-pushed"] == "SKIPPED"
+    assert status["detached-pushed"] == "SKIPPED"
+    assert status["merge-commit-ahead"] == "SKIPPED", "a merge in I..T fails A.2, and A.3 alone never proves (DL-2)"
     listed = git(repo_rw["repo"], "worktree", "list", "--porcelain")
     assert str(repo_rw["worktrees"]["husk"]) not in listed
     assert (repo_rw["worktrees"]["husk"] / "a.txt").exists(), "a husk's folder is left in place"
     branches = git(repo_rw["repo"], "branch", "--format=%(refname:short)").split()
-    for name in ("merged", "squashed", "noise-only", "linker", "merge-commit-ahead"):
+    for name in ("merged", "squashed", "noise-only", "linker"):
         assert f"f/{name}" not in branches, name
-    assert "f/husk" in branches and "f/ahead-local" in branches
-    assert len(log_lines(tmp_path)) == 6
+    assert "f/husk" in branches and "f/ahead-local" in branches and "f/merge-commit-ahead" in branches
+    assert len(log_lines(tmp_path)) == 5
 
 
 def test_it03_the_canonical_checkout_and_a_missing_folder(tmp_path):
@@ -184,12 +187,19 @@ def item(p, **kw):
     return {"category": "worktrees", "id": str(p), "path": str(p), "name": p.name, **kw}
 
 
+def reviewed(cfg, tmp_path, p, **kw):
+    """The item as the pane sends it once the name is typed: with the unproven list (and digest) it showed."""
+    [shown] = proof.prove(cfg, [{"category": "worktrees", "path": str(p)}], tmp_path / "out")
+    summary = proof.summary(shown)
+    return item(p, confirm=p.name, unproven=summary["unproven"], unproven_digest=summary.get("digest"), **kw)
+
+
 def test_it08_flagged_needs_the_typed_name_and_goes_alone(tmp_path):
     f, p, cfg, _ = flagged_worktree(tmp_path)
     q = pf.worktree(f, "y")
     [no_confirm] = delete.remove(cfg, [item(p)], tmp_path / "out", tmp_path / "state")
     [wrong] = delete.remove(cfg, [item(p, confirm="app-y")], tmp_path / "out", tmp_path / "state")
-    batch = delete.remove(cfg, [item(p, confirm=p.name), item(q)], tmp_path / "out", tmp_path / "state")
+    batch = delete.remove(cfg, [reviewed(cfg, tmp_path, p), item(q)], tmp_path / "out", tmp_path / "state")
     assert no_confirm["status"] == wrong["status"] == batch[0]["status"] == "SKIPPED"
     assert "one at a time" in batch[0]["reason"] and p.is_dir()
     assert not (tmp_path / "state/backups").exists()
@@ -197,7 +207,7 @@ def test_it08_flagged_needs_the_typed_name_and_goes_alone(tmp_path):
 
 def test_it08_flagged_delete_backs_up_first_and_the_backup_restores(tmp_path):
     f, p, cfg, sha = flagged_worktree(tmp_path)
-    [out] = delete.remove(cfg, [item(p, confirm=p.name)], tmp_path / "out", tmp_path / "state")
+    [out] = delete.remove(cfg, [reviewed(cfg, tmp_path, p)], tmp_path / "out", tmp_path / "state")
     assert out["status"] == "REMOVED", out
     assert not p.exists()
     backup = tmp_path / "state" / out["backup"]
@@ -242,3 +252,156 @@ def test_never_force_twice_and_never_branch_D():
         text = (jobs.Path(jobs.__file__).parent / name).read_text()
         assert '"-D"' not in text and "branch -D" not in text and "'-D'" not in text, name
         assert text.count('"--force"') <= 1, name
+
+
+# --- red-team round 1: each of these lost work on fd452c9 ------------------------------------------------
+
+def test_safe02_dl1_entries_named_git_below_the_root_are_never_removed(tmp_path):
+    import test_proof as tp
+    for case in (tp.dotgit_folder_inside_a_tracked_folder, tp.nested_repo_inside_a_tracked_path,
+                 tp.nested_repo_inside_a_noise_folder):
+        f = pf.base_repo(tmp_path / case.__name__ / "r")
+        target, _ = case(f)
+        cfg = load_config(pf.config([f], tmp_path / case.__name__))
+        [out] = delete.remove(cfg, [item(jobs.Path(target["path"]))], tmp_path / "out", tmp_path / "state")
+        assert out["status"] == "SKIPPED", (case.__name__, out)
+        assert any("nested git repository" in u["reason"] for u in out["unproven"]), (case.__name__, out)
+        assert os.path.isdir(target["path"]), case.__name__
+
+
+def test_rt06_dl1_a_nested_git_made_after_the_proof_is_skipped(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    result = proven(cfg, tmp_path, p)
+    git(p, "init", "-q", "tools/inner")
+    out = act(cfg, tmp_path, result)
+    assert out["status"] == "SKIPPED" and (p / "tools/inner/.git").is_dir()
+
+
+def test_safe02_dl2_zero_net_branches_are_never_removed(tmp_path):
+    import test_proof as tp
+    for case in (tp.work_committed_then_reverted, tp.ours_merge_of_a_deleted_side_branch,
+                 tp.local_branch_committed_then_reverted, tp.local_branch_ours_merge):
+        f = pf.base_repo(tmp_path / case.__name__ / "r")
+        target, _ = case(f)
+        cfg = load_config(pf.config([f], tmp_path / case.__name__))
+        repo = f["repo"]
+        everything = set(git(repo, "rev-list", "--all").split())
+        it = item(jobs.Path(target["path"])) if target["category"] == "worktrees" else {
+            "category": "local_branches", "id": target["branch"], "repo": target["repo"], "branch": target["branch"]}
+        [out] = delete.remove(cfg, [it], tmp_path / "out", tmp_path / "state")
+        assert out["status"] == "SKIPPED", (case.__name__, out)
+        assert everything <= set(git(repo, "rev-list", "--all").split()), case.__name__
+
+
+def test_rt06_dl2_a_prune_by_patch_and_tree_writes_the_rescue_ref_first(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    tip = commit(p, "s.txt", "one\ntwo\n", "the work")
+    pf.land_on_staging(f, {"s.txt": "one\ntwo\n"}, "Squashed (#9)")
+    [out] = delete.remove(cfg, [item(p)], tmp_path / "out", tmp_path / "state")
+    assert out["status"] == "REMOVED" and "deleted" in out["branch"], out
+    assert git(f["repo"], "rev-parse", f"refs/cleanup-rescue/{tip}") == tip
+
+
+def block_rescue_refs(f):
+    """An empty read-only refs/cleanup-rescue/ makes every rescue-ref write fail for real, while fetch and every
+    other ref still work. Returns the folder, to make writable again."""
+    common = git(f["repo"], "rev-parse", "--path-format=absolute", "--git-common-dir")
+    folder = jobs.Path(common) / "refs/cleanup-rescue"
+    folder.mkdir(exist_ok=True)
+    folder.chmod(0o500)
+    return folder
+
+
+def test_rt06_m4_a_failed_rescue_ref_write_is_skipped(tmp_path):
+    f, p, cfg = setup(tmp_path, branch=False)
+    q = pf.worktree(f, "y")
+    commit(q, "s.txt", "one\n", "the work")
+    pf.land_on_staging(f, {"s.txt": "one\n"}, "Squashed (#9)")
+    blocked = block_rescue_refs(f)
+    try:
+        results = delete.remove(cfg, [item(p), item(q)], tmp_path / "out", tmp_path / "state")
+    finally:
+        blocked.chmod(0o700)
+    assert [r["status"] for r in results] == ["SKIPPED", "SKIPPED"], results
+    assert all("rescue" in r["reason"] for r in results)
+    assert p.is_dir() and q.is_dir() and "f/y" in git(f["repo"], "branch", "--format=%(refname:short)").split()
+
+
+def test_rt06_dl3_two_concurrent_removes_never_both_count_each_other(tmp_path):
+    f = pf.base_repo(tmp_path / "r")
+    x, y = pf.worktree(f, "x"), pf.worktree(f, "y")
+    for w in (x, y):
+        (w / ".env").write_text("SECRET=only-in-these-two-worktrees\n")
+    cfg_path = pf.config([f], tmp_path)
+    scanners = str(jobs.Path(jobs.__file__).parent.parent)
+    procs = []
+    for w in (x, y):
+        items = tmp_path / f"items-{w.name}.json"
+        items.write_text(json.dumps([item(w)]))
+        procs.append(subprocess.Popen([sys.executable, "-m", "cleanup_scan", "remove", "--config", str(cfg_path),
+                                       "--items", str(items), "--out", str(tmp_path / "out"), "--state",
+                                       str(tmp_path / "state")], cwd=scanners, stdout=subprocess.PIPE, text=True))
+    statuses = [json.loads(proc.communicate()[0])["results"][0]["status"] for proc in procs]
+    assert "SKIPPED" in statuses, statuses
+    assert (x / ".env").exists() or (y / ".env").exists()
+
+
+def test_rt06_dl3_a_copy_gone_between_proof_and_remove_is_skipped(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    q = pf.worktree(f, "y")
+    for w in (p, q):
+        (w / ".env").write_text("SECRET=same\n")
+    result = proven(cfg, tmp_path, p)
+    (q / ".env").unlink()
+    out = act(cfg, tmp_path, result)
+    assert out["status"] == "SKIPPED" and (p / ".env").exists(), out
+
+
+def test_it08_dl4_bulk_local_data_cannot_be_deleted_from_the_pane(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    (p / "data").mkdir()
+    for i in range(proof.BULK_FILES + 1):
+        (p / f"data/f{i}.bin").write_bytes(b"x")
+    (p / "data/customers.sqlite").write_bytes(b"the only copy of the customer db")
+    [out] = delete.remove(cfg, [reviewed(cfg, tmp_path, p)], tmp_path / "out", tmp_path / "state")
+    assert out["status"] == "SKIPPED" and "by hand" in out["reason"], out
+    assert (p / "data/customers.sqlite").exists()
+
+
+def test_it08_m1_a_confirm_is_bound_to_the_unproven_list_the_pane_showed(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    (p / ".env").write_text("K=1\n")
+    seen = reviewed(cfg, tmp_path, p)
+    late = commit(p, "late.py", "new unpushed work\n", "work done after the scan")
+    [out] = delete.remove(cfg, [seen], tmp_path / "out", tmp_path / "state")
+    assert out["status"] == "SKIPPED" and "changed since you reviewed it" in out["reason"], out
+    assert p.is_dir() and git(f["repo"], "rev-parse", "f/x") == late
+    for missing in ({"unproven": None, "unproven_digest": None}, {"unproven": [], "unproven_digest": "0"}):
+        [out] = delete.remove(cfg, [{**reviewed(cfg, tmp_path, p), **missing}], tmp_path / "out", tmp_path / "state")
+        assert out["status"] == "SKIPPED" and p.is_dir(), (missing, out)
+
+
+def test_it08_m1_a_list_longer_than_the_pane_shows_is_bound_by_its_digest(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    for i in range(proof.LISTED_MAX + 10):
+        (p / f"notes-{i}.txt").write_text(f"{i}\n")
+    seen = reviewed(cfg, tmp_path, p)
+    assert len(seen["unproven"]) == proof.LISTED_MAX
+    [out] = delete.remove(cfg, [seen], tmp_path / "out", tmp_path / "state")
+    assert out["status"] == "REMOVED", out
+    with tarfile.open(tmp_path / "state" / out["backup"] / "files.tar") as tar:
+        assert len([n for n in tar.getnames() if n.startswith("worktree/notes-")]) == proof.LISTED_MAX + 10
+
+
+def test_it08_unmerged_stage_blobs_are_in_the_backup(tmp_path):
+    f, p, cfg = setup(tmp_path)
+    (p / "a.txt").write_text("stashed edit\n")
+    git(p, "stash")
+    commit(p, "a.txt", "committed edit\n", "conflicting work")
+    subprocess.run(["git", "stash", "pop"], cwd=p, capture_output=True)
+    assert git(p, "ls-files", "-u"), "the fixture needs a conflict"
+    [out] = delete.remove(cfg, [reviewed(cfg, tmp_path, p)], tmp_path / "out", tmp_path / "state")
+    assert out["status"] == "REMOVED", out
+    with tarfile.open(tmp_path / "state" / out["backup"] / "files.tar") as tar:
+        blobs = {tar.extractfile(m).read() for m in tar.getmembers() if m.name.startswith("index/")}
+    assert {b"stashed edit\n", b"committed edit\n", b"a\n"} <= blobs, blobs

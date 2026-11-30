@@ -27,6 +27,8 @@ LISTED_MAX = 50
 # Past this many ignored data files the comparison takes minutes per worktree (Android build/ folders), so the
 # worktree is flagged as bulk local data instead of compared file by file (model-review-checks 3.14).
 BULK_FILES = 20_000
+# Part of every scan's proof fingerprint, so a cached proof made under older rules is never shown again.
+PROOF_RULES = 2
 
 
 def git(cwd, *args, text=True, input=None):
@@ -150,24 +152,38 @@ def _merge_tree_is_noop(repo, ref, ref_sha, tip):
     return done.stdout.split("\n", 1)[0].strip() == want.strip()
 
 
+def _patch_identical(repo, ref_sha, tip):
+    """Check A.2: no merge commit in I..T, and `git cherry` finds every commit's patch already in I."""
+    rc, merges, _ = git(repo, "rev-list", "--merges", f"{ref_sha}..{tip}")
+    if rc != 0 or merges.strip():
+        return False
+    rc, cherry, _ = git(repo, "cherry", ref_sha, tip)
+    count_rc, count, _ = git(repo, "rev-list", "--count", f"{ref_sha}..{tip}")
+    marks = [line[:1] for line in cherry.splitlines() if line]
+    return rc == 0 and count_rc == 0 and "+" not in marks and marks.count("-") == int(count.strip() or -1)
+
+
 def check_commits(r, tip):
-    """(proof line or None, unproven list) for check A."""
+    """(proof line or None, unproven list, rescue) for check A. `rescue` is True when the proof is A.2 + A.3, whose
+    commits are not themselves on I: the delete then keeps them reachable under refs/cleanup-rescue/<T>."""
     if r.fetch_error:
-        return None, [{"check": "fetch", "reason": r.fetch_error}]
+        return None, [{"check": "fetch", "reason": r.fetch_error}], False
     if not r.refs:
         return None, [{"check": "A", "reason": "; ".join(r.notes) or
-                       "no origin/" + " or origin/".join(r.integration) + " to compare with"}]
+                       "no origin/" + " or origin/".join(r.integration) + " to compare with"}], False
     for ref, sha in r.refs.items():
         if git(r.path, "merge-base", "--is-ancestor", tip, sha)[0] == 0:
-            return f"A: tip {tip[:8]} is an ancestor of {ref}", []
-    # Check 2 (patch-equivalence via cherry) also requires check 3's tree test, so check 3 alone decides.
-    for ref, sha in r.refs.items():
-        if _merge_tree_is_noop(r.path, ref, sha, tip):
-            return f"A: every change of tip {tip[:8]} is already in {ref} (merging it changes nothing; content is already in {ref})", []
+            return f"A: tip {tip[:8]} is an ancestor of {ref}", [], False
     if r.prs is not None and r.prs_complete:
         for pr in r.prs:
             if pr["state"] == "MERGED" and pr["headRefOid"] == tip and pr["baseRefName"] in r.integration:
-                return f"A: PR #{pr['number']} was merged into {pr['baseRefName']} at exactly this tip", []
+                return f"A: PR #{pr['number']} was merged into {pr['baseRefName']} at exactly this tip", [], False
+    # A.3 alone never proves: a revert or an `-s ours` merge leaves the tree unchanged while its commits exist
+    # nowhere else (red-team DL-2). It counts only together with A.2.
+    for ref, sha in r.refs.items():
+        if _patch_identical(r.path, sha, tip) and _merge_tree_is_noop(r.path, ref, sha, tip):
+            return (f"A: every commit of tip {tip[:8]} is patch-identical to one on {ref} and merging it changes "
+                    f"nothing (content is already in {ref}); the commits are kept under refs/cleanup-rescue"), [], True
     closest = min(r.refs.items(), key=lambda kv: int(git(r.path, "rev-list", "--count", f"{kv[1]}..{tip}")[1] or 0))
     unproven = []
     _, log, _ = git(r.path, "log", "--format=%x00%H%x09%s", "--name-only", f"{closest[1]}..{tip}")
@@ -183,7 +199,7 @@ def check_commits(r, tip):
         notes.append(f"the PR list hit its {gh.LIMIT}-row limit, so merged PRs could not be checked")
     for note in notes:
         unproven.append({"check": "A", "reason": note})
-    return None, unproven or [{"check": "A", "reason": f"tip {tip[:8]} is not on {closest[0]}"}]
+    return None, unproven or [{"check": "A", "reason": f"tip {tip[:8]} is not on {closest[0]}"}], False
 
 
 # --- B-D: files ------------------------------------------------------------------------------------------
@@ -231,15 +247,27 @@ def _mode(full):
 
 
 def _walk_ignored(root, rel_dir):
-    """Every file under an ignored folder (links not followed), and any nested `.git` found on the way."""
-    files, nested = [], []
+    """Every file under an ignored folder (links not followed)."""
+    files = []
     for dirpath, dirnames, filenames in os.walk(os.path.join(root, rel_dir)):
         rel_base = os.path.relpath(dirpath, root)
-        if ".git" in dirnames or ".git" in filenames:
-            nested.append(rel_base)
         dirnames[:] = [d for d in dirnames if d != ".git" and not under_noise(os.path.join(rel_base, d))]
         files += [os.path.join(rel_base, name) for name in filenames if name != ".git"]
-    return files, nested
+    return files
+
+
+def _nested_git(root):
+    """({folder: stat of its .git}, unreadable folders) for every folder below `root` that holds an entry named
+    `.git`: a nested repo, a submodule checkout, or a plain folder of that name. git never lists such entries, so
+    only a walk of the whole tree sees them, noise folders included (a clone under .venv/ can hold unpushed
+    commits). Links are not followed."""
+    found, unreadable = {}, []
+    for dirpath, dirnames, filenames in os.walk(root, onerror=lambda err: unreadable.append(err.filename)):
+        if dirpath != root and (".git" in dirnames or ".git" in filenames):
+            found[os.path.relpath(dirpath, root)] = _stat(os.path.join(dirpath, ".git"))
+        if ".git" in dirnames:
+            dirnames.remove(".git")
+    return found, [os.path.relpath(u, root) for u in unreadable if u]
 
 
 def inventory(path):
@@ -262,7 +290,7 @@ def inventory(path):
             index.setdefault(rel, []).append((mode, sha, stage))
     inv = {"flags": flags, "recs": [rec for _, rec, _ in recs], "index": index, "changed": set(), "unmerged": [],
            "submodules": sorted(rel for rel, es in index.items() if any(m == "160000" for m, _, _ in es)),
-           "untracked": [], "nested": [], "candidates": []}
+           "untracked": [], "candidates": []}
     ignored_dirs = []
     for kind, rec, orig in recs:
         if kind in "12":
@@ -272,8 +300,8 @@ def inventory(path):
                 inv["changed"].add(orig)
         elif kind == "u":
             inv["unmerged"].append(rec.split(" ", 10)[-1])
-        elif kind == "?":
-            (inv["nested"] if rec.endswith("/") else inv["untracked"]).append(rec[2:].rstrip("/"))
+        elif kind == "?" and not rec.endswith("/"):
+            inv["untracked"].append(rec[2:])
         elif kind == "!":
             rel = rec[2:]
             if rel.endswith("/"):
@@ -283,9 +311,9 @@ def inventory(path):
     for rel in ignored_dirs:
         if under_noise(rel) or os.path.islink(os.path.join(path, rel)):
             continue
-        files, nested = _walk_ignored(path, rel)
-        inv["candidates"] += files
-        inv["nested"] += nested
+        inv["candidates"] += _walk_ignored(path, rel)
+    nested, inv["unreadable"] = _nested_git(path)
+    inv["nested"] = {rel: st for rel, st in nested.items() if rel not in inv["submodules"]}
     return inv, None
 
 
@@ -293,16 +321,19 @@ def pin_of(path, inv, head):
     """What must not change between the proof and the delete: HEAD, the status records, and size, mtime and mode
     of every file the proof looked at."""
     files = sorted(inv["changed"]) + inv["untracked"] + inv["candidates"]
-    return pin_digest({"head": head, "status": inv["recs"], "flags": inv["flags"],
-                       "files": {rel: _stat(os.path.join(path, rel)) for rel in files}})
+    return pin_digest({"head": head, "status": inv["recs"], "flags": inv["flags"], "nested": inv["nested"],
+                       "unreadable": inv["unreadable"], "files": {rel: _stat(os.path.join(path, rel)) for rel in files}})
 
 
 def check_files(r, path, inv, batch_roots, other_checkouts):
     """(proof lines, unproven list) for checks B, C and D."""
     unproven = [{"check": "B", "path": rel, "reason": f"{why} bit set: git hides edits to it"} for rel, why in inv["flags"]]
-    unproven += [{"check": "B", "path": rel, "reason": "unmerged (conflict) entry"} for rel in inv["unmerged"]]
+    unproven += [{"check": "B", "path": rel, "reason": "unmerged (conflict) entry",
+                  "stage_blobs": {stage: sha for _, sha, stage in inv["index"].get(rel, [])}} for rel in inv["unmerged"]]
     unproven += [{"check": "D", "path": rel, "reason": "submodule: its own repo"} for rel in inv["submodules"]]
-    unproven += [{"check": "D", "path": rel, "reason": "nested git repository"} for rel in inv["nested"]]
+    unproven += [{"check": "D", "path": rel, "reason": "nested git repository (or a folder named .git)"}
+                 for rel in inv["nested"]]
+    unproven += [{"check": "D", "path": rel, "reason": "folder could not be read"} for rel in inv["unreadable"]]
     where = " or ".join(r.refs) or "origin"
     changed, untracked = sorted(inv["changed"]), inv["untracked"]
     plain = [rel for rel in changed + untracked
@@ -335,13 +366,15 @@ def check_files(r, path, inv, batch_roots, other_checkouts):
             unproven.append({"check": "C", "path": rel, "reason": f"untracked file not in {where}"})
     bulk = len(inv["candidates"]) > BULK_FILES
     if bulk:
-        unproven.append({"check": "D", "reason": f"bulk local data: {len(inv['candidates'])} ignored files outside the "
-                                                 f"regenerable list, too many to compare one by one"})
+        # hard: nothing lists these files one by one, so a backup of them could not be promised.
+        unproven.append({"check": "D", "hard": True,
+                         "reason": f"bulk local data: {len(inv['candidates'])} ignored files outside the regenerable "
+                                   f"list, too many to compare or back up one by one; delete it by hand if you are sure"})
     for rel in [] if bulk else inv["candidates"]:
         full = os.path.join(path, rel)
         if os.path.islink(full):
             continue
-        if not _surviving_copy(full, rel, batch_roots, other_checkouts):
+        if not surviving_copy(full, rel, batch_roots, other_checkouts):
             unproven.append({"check": "D", "path": rel, "reason": "unique data file: no identical copy in a checkout that stays"})
     failed = {u["check"] for u in unproven}
     proofs = []
@@ -362,7 +395,13 @@ def _link_blob(r, full):
     return out.strip() if rc == 0 else None
 
 
-def _surviving_copy(full, rel, batch_roots, other_checkouts):
+def other_checkouts(repo, entries, batch_roots):
+    """The repo's checkouts on disk that are not being deleted in this batch: where a surviving copy may live."""
+    return [w["path"] for w in [{"path": repo}] + entries
+            if os.path.isdir(w["path"]) and not any(inside(norm(w["path"]), b) for b in batch_roots)]
+
+
+def surviving_copy(full, rel, batch_roots, other_checkouts):
     for checkout in other_checkouts:
         copy = os.path.join(checkout, rel)
         if os.path.islink(copy) or not os.path.isfile(copy):
@@ -385,11 +424,16 @@ class Environment:
 
     def __init__(self, repos, session_cwd=None):
         me = os.getpid()
-        self.cwds = []
+        self.cwds, self.probe_errors, self.notes = [], [], []
+        out = ""
         try:
-            out = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn"], capture_output=True, text=True).stdout
+            done = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn"], capture_output=True, text=True)
+            if done.returncode == 0:
+                out = done.stdout
+            else:
+                self.probe_errors.append(f"lsof failed (exit {done.returncode}): {done.stderr.strip()[:120]}")
         except FileNotFoundError:
-            out = ""
+            self.probe_errors.append("lsof is not installed")
         pid = None
         for line in out.splitlines():
             tag, value = line[:1], line[1:]
@@ -397,11 +441,16 @@ class Environment:
                 pid = int(value)
             elif tag == "n" and pid != me:
                 self.cwds.append(("process", pid, norm(value)))
+        panes = ""
         try:
-            panes = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{session_name}\t#{pane_current_path}"],
-                                   capture_output=True, text=True).stdout
+            done = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{session_name}\t#{pane_current_path}"],
+                                  capture_output=True, text=True)
+            if done.returncode == 0:
+                panes = done.stdout
+            elif not _no_tmux_server(done.stderr):
+                self.probe_errors.append(f"tmux list-panes failed: {done.stderr.strip()[:120]}")
         except FileNotFoundError:
-            panes = ""
+            self.notes.append("tmux is not installed, so no tmux pane can be inside")
         for line in panes.splitlines():
             name, _, cwd = line.partition("\t")
             if cwd:
@@ -419,6 +468,11 @@ class Environment:
     def linked_from(self, root, path):
         return [link for link, target in self.links
                 if inside(target, root) and not inside(os.path.join(norm(os.path.dirname(link)), os.path.basename(link).casefold()), root)]
+
+
+def _no_tmux_server(stderr):
+    return "no server running" in stderr or (
+        "error connecting to" in stderr and ("No such file or directory" in stderr or "Connection refused" in stderr))
 
 
 def _links_in(checkout):
@@ -450,6 +504,8 @@ def check_use(r, env, path, wt):
         unproven.append({"check": "E", "reason": "locked with git worktree lock" + (f": {wt['locked']}" if wt["locked"] else "")})
     for user in env.users(root):
         unproven.append({"check": "E", "reason": f"in use: {user} has its working folder inside"})
+    for err in env.probe_errors:
+        unproven.append({"check": "E", "reason": f"could not check if in use: {err}"})
     for link in env.linked_from(root, path):
         unproven.append({"check": "D", "path": link, "reason": "another checkout has a symlink into this one"})
     return unproven
@@ -497,18 +553,18 @@ def prove_content(r, path, batch_roots):
     """Checks A-D for a worktree with its `.git` link in place: {proofs, unproven, pin}. Slow (hashes and compares
     files), so the scan caches it; checks E and F are always taken fresh."""
     wt = r.entry(path)
-    others = [w["path"] for w in [{"path": r.path}] + r.worktrees
-              if os.path.isdir(w["path"]) and not any(inside(norm(w["path"]), b) for b in batch_roots)]
+    others = other_checkouts(r.path, r.worktrees, batch_roots)
     proofs, unproven = [], []
-    line, found = check_commits(r, wt["head"])
+    line, found, rescue = check_commits(r, wt["head"])
     proofs += [line] if line else []
     unproven += found
     inv, err = inventory(path)
     if inv is None:
         return {"proofs": proofs, "unproven": unproven + [{"check": "B", "reason": f"git status failed: {err.strip()}"}],
-                "pin": None}
+                "pin": None, "rescue": rescue}
     file_proofs, found = check_files(r, path, inv, batch_roots, others)
-    return {"proofs": proofs + file_proofs, "unproven": unproven + found, "pin": pin_of(path, inv, wt["head"])}
+    return {"proofs": proofs + file_proofs, "unproven": unproven + found, "pin": pin_of(path, inv, wt["head"]),
+            "rescue": rescue}
 
 
 def prove_worktree(r, env, path, batch_roots, content=None):
@@ -517,19 +573,20 @@ def prove_worktree(r, env, path, batch_roots, content=None):
     if wt is None:
         return {**base, "verdict": "flag", "tip": None, "branch": None, "proofs": [],
                 "unproven": [{"check": "E", "reason": "not a worktree of a configured repo"}]}
-    base.update(tip=wt["head"], branch=wt["branch"], detached=wt["branch"] is None)
+    base.update(tip=wt["head"], branch=wt["branch"], detached=wt["branch"] is None, batch_roots=list(batch_roots))
     if not os.path.exists(os.path.join(path, ".git")):
         return {**base, **prove_husk(r, wt)}
     content = content or prove_content(r, path, batch_roots)
     proofs, unproven = list(content["proofs"]), list(content["unproven"])
     unproven += check_use(r, env, path, wt)
     unproven += check_in_progress(path)
-    for check, text in (("E", "E: no process, tmux pane or session works inside it; not the main checkout; not locked"),
+    in_use = "E: no process, tmux pane or session works inside it; not the main checkout; not locked"
+    for check, text in (("E", "; ".join([in_use, *env.notes])),
                         ("F", "F: no merge, rebase, cherry-pick, revert or bisect in progress")):
         if not any(u["check"] == check for u in unproven):
             proofs.append(text)
     return {**base, "verdict": "flag" if unproven else "prune", "proofs": proofs, "unproven": unproven,
-            "pin": content["pin"]}
+            "pin": content["pin"], "rescue": content["rescue"]}
 
 
 def prove_husk(r, wt):
@@ -570,9 +627,9 @@ def prove_branch(r, branch):
         return {**base, "verdict": "flag", "tip": None, "proofs": [],
                 "unproven": [{"check": "A", "reason": "branch not found"}]}
     tip = tip.strip()
-    line, unproven = check_commits(r, tip)
+    line, unproven, rescue = check_commits(r, tip)
     return {**base, "tip": tip, "verdict": "flag" if unproven else "prune", "proofs": [line] if line else [],
-            "unproven": unproven}
+            "unproven": unproven, "rescue": rescue}
 
 
 def repo_for(config, target, owners):
@@ -613,7 +670,19 @@ def prove(config, targets, out_dir, session_cwd=None, fetch_fresh_secs=FETCH_FRE
     return results
 
 
+def unproven_key(u):
+    """What identifies one unproven thing across a scan and a later re-proof: its commit or path, else its reason.
+    A fetch failure's wording differs between a scan (ls-remote) and a delete (fetch), so only its check counts."""
+    return [u["check"], u.get("sha") or u.get("path") or ("" if u["check"] == "fetch" else u["reason"])]
+
+
+def unproven_digest(unproven):
+    return hashlib.sha256(json.dumps(sorted(unproven_key(u) for u in unproven)).encode()).hexdigest()[:16]
+
+
 def summary(result, limit=LISTED_MAX):
-    """What the scan row carries: verdict, the proof lines and a capped unproven list."""
+    """What the scan row carries: verdict, the proof lines, a capped unproven list and the digest of the whole list
+    (a flagged delete must match what the pane showed, including the part past the cap)."""
     return {"verdict": result["verdict"], "proofs": result.get("proofs", []),
-            "unproven": result["unproven"][:limit], "unproven_count": len(result["unproven"])}
+            "unproven": result["unproven"][:limit], "unproven_count": len(result["unproven"]),
+            "digest": unproven_digest(result["unproven"])}

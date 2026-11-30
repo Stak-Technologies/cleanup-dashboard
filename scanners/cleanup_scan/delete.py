@@ -3,6 +3,7 @@ pinned right before acting; anything that disagrees is SKIPPED with the reason. 
 on the proven sha. Plan folders go to the macOS Trash. Flagged items go one at a time, after a typed confirm and a
 backup. The legacy review-markdown remover (legacy_remove.py) is a separate path and is never called from here."""
 import datetime
+import fcntl
 import io
 import json
 import os
@@ -19,6 +20,7 @@ from .proof import git, inside, norm
 BACKUP_DAYS = 30
 TRASH = "/usr/bin/trash"
 HARD_CHECKS = ("E", "F")
+LOCK_WAIT_SECS = 30
 
 
 def today():
@@ -88,10 +90,12 @@ def _tar_unproven(repo, worktree, unproven, dest):
             full = os.path.join(worktree, rel.rstrip("/"))
             if os.path.lexists(full):
                 tar.add(full, arcname=f"worktree/{rel.rstrip('/')}", recursive=True)
-            if u.get("index_blob"):
-                rc, blob, _ = git(repo, "cat-file", "blob", u["index_blob"], text=False)
+            blobs = {f"index/{rel}": u["index_blob"]} if u.get("index_blob") else {}
+            blobs.update({f"index/{rel}~stage{stage}": sha for stage, sha in (u.get("stage_blobs") or {}).items()})
+            for name, sha in blobs.items():
+                rc, blob, _ = git(repo, "cat-file", "blob", sha, text=False)
                 if rc == 0:
-                    info = tarfile.TarInfo(f"index/{rel}")
+                    info = tarfile.TarInfo(name)
                     info.size = len(blob)
                     tar.addfile(info, io.BytesIO(blob))
     return path
@@ -101,16 +105,31 @@ def _skip(result, reason, **extra):
     return {"status": "SKIPPED", "reason": reason, **extra}
 
 
-def _guard_flagged(result, name, confirm, alone):
-    """None when a flagged item may go, else the reason it may not."""
-    hard = [u["reason"] for u in result["unproven"] if u["check"] in HARD_CHECKS]
+def _guard_flagged(result, name, confirm, alone, shown=None):
+    """None when a flagged item may go, else the reason it may not. `shown` is (unproven list, digest) as the pane
+    displayed them. A tmux row has no proof: its empty unproven list always matches."""
+    hard = [u["reason"] for u in result["unproven"] if u["check"] in HARD_CHECKS or u.get("hard")]
     if hard:
         return "cannot be deleted: " + "; ".join(hard)
     if not alone:
         return "flagged items are deleted one at a time"
     if confirm != name:
         return f"flagged: type its name ({name}) to confirm"
-    return None
+    return _unreviewed(result["unproven"], shown)
+
+
+def _unreviewed(unproven, shown):
+    """Why the fresh unproven list is not what the user confirmed, or None. It may shrink; it may not grow."""
+    shown_list, shown_digest = shown or (None, None)
+    if shown_digest and shown_digest == proof.unproven_digest(unproven):
+        return None
+    seen = [proof.unproven_key(u) for u in shown_list or []]
+    new = [u for u in unproven if proof.unproven_key(u) not in seen]
+    if not new:
+        return None
+    more = f" (+{len(new) - 1} more)" if len(new) > 1 else ""
+    first = new[0].get("sha", "")[:8] or new[0].get("path") or new[0]["reason"]
+    return f"changed since you reviewed it: {first}{more} is not on the list you confirmed; scan again and review it"
 
 
 def _branch_guard(repo, cfg_repo, branch, entries):
@@ -123,7 +142,30 @@ def _branch_guard(repo, cfg_repo, branch, entries):
     for e in entries:
         if e["branch"] == branch:
             return f"checked out in {e['path']}"
+    return _returning_to(repo, branch)
+
+
+def _returning_to(repo, branch):
+    """A worktree mid-rebase or mid-bisect shows as detached, yet will return to `branch` when it finishes."""
+    _, common, _ = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    base = Path(common.strip())
+    git_dirs = [base] + (sorted((base / "worktrees").iterdir()) if (base / "worktrees").is_dir() else [])
+    for git_dir in git_dirs:
+        for name, doing in (("rebase-merge/head-name", "rebasing"), ("rebase-apply/head-name", "rebasing"),
+                            ("BISECT_START", "bisecting")):
+            try:
+                text = (git_dir / name).read_text().strip()
+            except OSError:
+                continue
+            if text in (f"refs/heads/{branch}", branch):
+                return f"a worktree is {doing} it ({git_dir.name})"
     return None
+
+
+def _rescue(repo, tip):
+    """None once refs/cleanup-rescue/<tip> holds the commit, else why it could not be written."""
+    rc, _, err = git(repo, "update-ref", f"refs/cleanup-rescue/{tip}", tip)
+    return None if rc == 0 else f"could not write the rescue ref refs/cleanup-rescue/{tip[:8]}: {err.strip()[:160]}"
 
 
 def _delete_branch(repo, cfg_repo, branch, tip):
@@ -141,24 +183,27 @@ def _cfg_repo(config, repo):
     return next(c for c in config["repos"] if norm(c["path"]) == norm(repo))
 
 
-def act(config, result, state_dir, confirm=None, alone=True, name=None):
-    """Delete one proven item, pinning it first. `result` is a fresh proof.prove() result."""
+def act(config, result, state_dir, confirm=None, alone=True, name=None, shown=None):
+    """Delete one proven item, pinning it first. `result` is a fresh proof.prove() result; `shown` is the
+    (unproven list, digest) the user confirmed a flagged item on."""
     if result.get("category") == "local_branches":
-        return _act_branch(config, result, state_dir, confirm, alone)
+        return _act_branch(config, result, state_dir, confirm, alone, shown)
     path, repo = result.get("path"), result.get("repo")
     name = name or (os.path.basename(path.rstrip("/")) if path else "")
     if not repo:
         return _skip(result, "; ".join(u["reason"] for u in result["unproven"]))
     backup = None
     if result["verdict"] == "flag":
-        why = _guard_flagged(result, name, confirm, alone)
+        why = _guard_flagged(result, name, confirm, alone, shown)
         if why:
             return _skip(result, why, unproven=result["unproven"])
     if result.get("husk"):
         return _act_husk(result, state_dir, name)
     tip = result["tip"]
-    if result.get("detached"):
-        git(repo, "update-ref", f"refs/cleanup-rescue/{tip}", tip)
+    if result.get("detached") or result.get("rescue"):
+        why = _rescue(repo, tip)
+        if why:
+            return _skip(result, why)
     if result["verdict"] == "flag":
         dest = _backup_dir(state_dir, name)
         ref = f"refs/heads/{result['branch']}" if result["branch"] else f"refs/cleanup-rescue/{tip}"
@@ -197,13 +242,20 @@ def _integration_shas(repo, refs):
 
 
 def _pin_moved(path, result):
-    """Why the worktree no longer matches its proof, or None."""
+    """Why the worktree no longer matches its proof, or None. The copies check D relied on are compared again: a
+    checkout holding one may have been deleted or changed since."""
     rc, head, _ = git(path, "rev-parse", "HEAD")
     if rc != 0 or head.strip() != result["tip"]:
         return "HEAD moved since the proof"
     inv, err = proof.inventory(path)
     if inv is None or proof.pin_of(path, inv, result["tip"]) != result["pin"]:
         return "files changed since the proof"
+    unique = {u.get("path") for u in result["unproven"] if u["check"] == "D"}
+    others = proof.other_checkouts(result["repo"], proof.worktree_entries(result["repo"]), result["batch_roots"])
+    for rel in inv["candidates"]:
+        full = os.path.join(path, rel)
+        if rel not in unique and not os.path.islink(full) and not proof.surviving_copy(full, rel, result["batch_roots"], others):
+            return f"the copy of {rel} that proved it is gone or changed"
     return None
 
 
@@ -211,7 +263,9 @@ def _act_husk(result, state_dir, name):
     """git's record goes to the backup folder (that is what `git worktree prune` deletes); the folder stays."""
     tip, repo = result["tip"], result["repo"]
     if result.get("detached") and tip:
-        git(repo, "update-ref", f"refs/cleanup-rescue/{tip}", tip)
+        why = _rescue(repo, tip)
+        if why:
+            return _skip(result, why)
     dest = _backup_dir(state_dir, name + ".gitrecord")
     log(state_dir, {"action": "worktree record removed", "repo": repo, "path": result["path"],
                     "branch": result["branch"], "tip": tip, "proofs": result["proofs"], "backup": str(dest.relative_to(state_dir))})
@@ -220,19 +274,23 @@ def _act_husk(result, state_dir, name):
             "backup": str(dest.relative_to(state_dir))}
 
 
-def _act_branch(config, result, state_dir, confirm, alone):
+def _act_branch(config, result, state_dir, confirm, alone, shown):
     repo, branch, tip = result["repo"], result["branch"], result["tip"]
     why = _branch_guard(repo, _cfg_repo(config, repo), branch, proof.worktree_entries(repo))
     if why:
         return _skip(result, f"branch kept: {why}")
     backup = None
     if result["verdict"] == "flag":
-        why = _guard_flagged(result, branch, confirm, alone)
+        why = _guard_flagged(result, branch, confirm, alone, shown)
         if why or tip is None:
             return _skip(result, why or "branch not found", unproven=result["unproven"])
         dest = _backup_dir(state_dir, branch)
         _bundle(repo, f"refs/heads/{branch}", tip, _integration_shas(repo, result["integration"]), dest)
         backup = str(dest.relative_to(state_dir))
+    if result.get("rescue"):
+        why = _rescue(repo, tip)
+        if why:
+            return _skip(result, why, backup=backup)
     log(state_dir, {"action": "branch delete", "repo": repo, "branch": branch, "tip": tip, "proofs": result["proofs"],
                     "unproven": result["unproven"], "backup": backup})
     deleted, note = _delete_branch(repo, _cfg_repo(config, repo), branch, tip)
@@ -246,10 +304,13 @@ def _act_branch(config, result, state_dir, confirm, alone):
 
 def plan_delete_targets(plan_root, plan_dir, pick, gate):
     """{targets, refused}: what a plan delete would move to the Trash. `pick` is a folder inside the plan, or
-    None for the whole plan, which needs the facts gate open. Top-level *.md files are never targets."""
+    None for the whole plan. Either needs `gate` open (a sub-folder's gate leaves out open PRs). Top-level *.md
+    files are never targets."""
     root, plan = norm(plan_root or "/nonexistent"), norm(plan_dir)
     if not inside(plan, root) or plan == root:
         return {"targets": [], "refused": "not a plan folder under the plan root"}
+    if not gate["allowed"]:
+        return {"targets": [], "refused": "; ".join(gate["blockers"])}
     if pick:
         full = os.path.join(plan_dir, pick)
         real = norm(full)
@@ -260,20 +321,20 @@ def plan_delete_targets(plan_root, plan_dir, pick, gate):
         if os.path.islink(full) or not os.path.isdir(full):
             return {"targets": [], "refused": "not a folder"}
         return {"targets": [full], "refused": None}
-    if not gate["allowed"]:
-        return {"targets": [], "refused": "; ".join(gate["blockers"])}
     targets = sorted(os.path.join(plan_dir, e) for e in os.listdir(plan_dir) if not e.lower().endswith(".md"))
     return {"targets": targets, "refused": None if targets else "nothing but plan markdown left"}
 
 
-def plan_gate(config, plan_dir, out_dir):
+def plan_gate(config, plan_dir, out_dir, open_prs=True):
+    """The facts gate, taken fresh. A sub-folder delete passes `open_prs=False`: a PR does not use a plan's
+    session output, but a live lane or a recorded worktree may."""
     plan_dir = Path(plan_dir)
-    lists = {r["path"]: gh.pr_list(r["path"], config["gh_command"], out_dir, ttl=0) for r in config["repos"]}
+    lists = {r["path"]: gh.pr_list(r["path"], config["gh_command"], out_dir, ttl=0) for r in config["repos"]} if open_prs else {}
     facts = {
         "worktrees": [{"path": p, "exists": Path(p).exists()} for p in sorted(plans.recorded(plan_dir, "worktree"))],
         "live_lanes": [lane for lane in plans.plan_lanes(plan_dir, config["tmux"]["lane_state_dir"])
                        if lane in plans.tmux_sessions()],
-        "open_prs": plans._open_prs(plan_dir, config, lists),
+        "open_prs": plans._open_prs(plan_dir, config, lists) if open_prs else [],
         "status": plans.plan_status(plan_dir), "status_text": plans.free_text_status(plan_dir),
     }
     return plans.facts_gate(facts)
@@ -281,7 +342,7 @@ def plan_gate(config, plan_dir, out_dir):
 
 def delete_plan(config, item, out_dir, state_dir):
     plan_dir, pick = item.get("path") or item.get("id"), item.get("sub")
-    gate = plan_gate(config, plan_dir, out_dir) if not pick else {"allowed": True, "blockers": []}
+    gate = plan_gate(config, plan_dir, out_dir, open_prs=not pick)
     found = plan_delete_targets(config["plan_root"], plan_dir, pick, gate)
     if found["refused"]:
         return {"status": "SKIPPED", "reason": found["refused"]}
@@ -328,8 +389,25 @@ def kill_tmux(config, item, rows, state_dir, alone):
 
 # --- entry -----------------------------------------------------------------------------------------------
 
-def remove(config, items, out_dir, state_dir, session_cwd=None):
-    """Per item, in order: {id, status: REMOVED | SKIPPED, reason, ...}."""
+def remove(config, items, out_dir, state_dir, session_cwd=None, lock_wait_secs=LOCK_WAIT_SECS):
+    """Per item, in order: {id, status: REMOVED | SKIPPED, reason, ...}. One remove runs at a time per state folder:
+    two at once would each count the other's worktree as the surviving copy of a file (red-team DL-3)."""
+    _private_dir(state_dir)
+    with open(Path(state_dir) / "remove.lock", "w") as lock:
+        deadline = time.monotonic() + lock_wait_secs
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    return [{"id": i.get("id"), "category": i.get("category"), "status": "SKIPPED",
+                             "reason": "another delete is running; try again when it finishes"} for i in items]
+                time.sleep(0.2)
+        return _remove_locked(config, items, out_dir, state_dir, session_cwd)
+
+
+def _remove_locked(config, items, out_dir, state_dir, session_cwd):
     purge_old_backups(state_dir)
     alone = len(items) == 1
     batch = [{"category": "worktrees", "path": i.get("path") or i.get("id")} for i in items if i.get("category") == "worktrees"]
@@ -342,7 +420,8 @@ def remove(config, items, out_dir, state_dir, session_cwd=None):
                           else {"category": "local_branches", "repo": item.get("repo"), "branch": item.get("branch") or item.get("name")})
                 [fresh] = proof.prove(config, [target], out_dir, session_cwd, fetch_fresh_secs=0, gh_ttl=0,
                                       repos=repos, batch=batch)
-                out = act(config, fresh, state_dir, item.get("confirm"), alone, item.get("name"))
+                out = act(config, fresh, state_dir, item.get("confirm"), alone, item.get("name"),
+                          (item.get("unproven"), item.get("unproven_digest")))
                 out.setdefault("proof", proof.summary(fresh))
             elif category == "plans":
                 out = delete_plan(config, item, out_dir, state_dir)
