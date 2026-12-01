@@ -10,12 +10,12 @@ model tokens and a refresh with nothing changed takes seconds.
 At the prompt of a terminal session:
 
 ```
-/plugin install cleanup-dashboard --marketplace <owner>/cleanup-dashboard
+/plugin install cleanup-dashboard --marketplace Stak-Technologies/cleanup-dashboard
 ```
 
-From a shell: `claude plugin install cleanup-dashboard --marketplace <owner>/cleanup-dashboard`.
+From a shell: `claude plugin install cleanup-dashboard --marketplace Stak-Technologies/cleanup-dashboard`.
 In the desktop app: click + next to the prompt box, then Plugins, Add marketplace with
-`<owner>/cleanup-dashboard`, then Add plugin.
+`Stak-Technologies/cleanup-dashboard`, then Add plugin.
 
 Needs macOS, `python3` 3.9 or newer and `git` 2.38 or newer. `gh` (signed in) and `tmux` are optional: without
 `gh` the merged-PR proof is not available and says so; without `tmux` that tab is empty.
