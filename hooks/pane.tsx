@@ -6,6 +6,7 @@ import { CATEGORIES, CATEGORY_LABELS } from './settings'
 
 const ORDER: Record<Verdict, number> = { orphan: 0, prune: 1, flag: 2, keep: 3 }
 // The engine unmounts a pane whose tree serializes past 100,000 characters; the rows get this share of it.
+const HOVER_FILL = 'rgba(128,128,128,0.16)'
 const ROW_BUDGET = 40_000
 const FILTERS: VerdictFilter[] = ['prune', 'flag', 'keep']
 const BRANCH_CLIP = 40
@@ -171,18 +172,25 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     const largest = largestOf(row)
     if (!largest.length) return null
     const live = isLive(row)
+    const nameWidth = Math.min(34, Math.max(...largest.map(l => '  '.repeat(l.path.split('/').length - 1).length + (l.path.split('/').pop()?.length ?? 0))))
     return block('Biggest folders inside',
-      largest.map(l => (
-        <Box key={`folder-${row.id}/${l.path}`} flexDirection="row" gap={1} hover={{ backgroundColor: 'subtle' }}>
-          <Box width={34} flexShrink={1}>
-            <Text wrap="truncate">{'  '.repeat(l.path.split('/').length - 1)}{l.path.split('/').pop()}</Text>
+      largest.map(l => {
+        const label = `${'  '.repeat(l.path.split('/').length - 1)}${l.path.split('/').pop()}`
+        const scope = `folder-${row.id}/${l.path}`.slice(0, 64)
+        const canTrash = !live && !l.path.endsWith('.md')
+        return (
+          <Box flexDirection="row" gap={1} paddingX={1} borderStyle="round" borderColor="transparent"
+            hover={canTrash ? { scope, borderColor: HOVER_FILL, backgroundColor: HOVER_FILL } : undefined}>
+            <Box width={nameWidth} flexShrink={1}><Text wrap="truncate">{label}</Text></Box>
+            <Box width={8} flexShrink={0}><Text dimColor>{size(l.size_kb)}</Text></Box>
+            {canTrash && (
+              <Box key={scope} hover={{ scope }}>
+                <Button key={`trash-${row.id}/${l.path}`} plain onPress={() => act.ask(pendingOne(row, l))}><Text color="error">🗑️</Text></Button>
+              </Box>
+            )}
           </Box>
-          <Box width={9} flexShrink={0}><Text dimColor>{size(l.size_kb)}</Text></Box>
-          {!live && !l.path.endsWith('.md') && (
-            <Button key={`trash-${row.id}/${l.path}`} plain onPress={() => act.ask(pendingOne(row, l))}><Text color="error">🗑️</Text></Button>
-          )}
-        </Box>
-      )),
+        )
+      }),
       <Text dimColor wrap="wrap">{live ? "These cannot be trashed while the plan's worktree or tmux session is live."
         : 'Not in use. Trash a folder to free space and keep the plan and its notes. Folders go to the macOS Trash; the space comes back when you empty it. Trashing a folder takes the folders inside it too.'}</Text>)
   }
