@@ -148,8 +148,8 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     if (row.category === 'remote_branches') return <Text dimColor>view only</Text>
     if (!canDelete(row)) return <Text dimColor>kept</Text>
     if (verdict === 'flag' && hasBlocker(row)) return <Text dimColor>can't delete here</Text>
-    if (verdict === 'flag') return <Button key={`delete-${row.id}`} onPress={() => act.ask(pendingOne(row))}><Text color="warning">Review…</Text></Button>
-    return <Button key={`delete-${row.id}`} onPress={() => act.ask(pendingOne(row))}><Text color="error" bold>{ROW_ACTION[row.category]}</Text></Button>
+    if (verdict === 'flag') return <Button key={`delete-${row.id}`} onPress={() => act.ask(pendingOne(row))}><Text color="warning">🗑</Text></Button>
+    return <Button key={`delete-${row.id}`} onPress={() => act.ask(pendingOne(row))}><Text color="error">🗑</Text></Button>
   }
   const lineList = (lines: CheckLine[]) => lines.map(l => (
     <Box flexDirection="column">
@@ -308,11 +308,13 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
               <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
                 {checked.length > 0
                   ? <Button key="delete-checked" onPress={() => act.ask(pendingBatch(checked))}>
-                    <Text color="error" bold>{VERB[tab]} {count(checked.length)} checked{showsSize ? ` (${size(sumKb(checked))})` : ''}…</Text>
+                    <Text color="error" bold>🗑 {VERB[tab]} {count(checked.length)} checked{showsSize ? ` (${size(sumKb(checked))})` : ''}…</Text>
                   </Button>
-                  : <Text dimColor>Tick items to delete several at once.</Text>}
-                <Button key="check-all" label={`Check all (${count(prunableIds.length)})`} onPress={() => act.checkAll(prunableIds)} />
-                <Button key="uncheck-all" label="Uncheck all" onPress={() => act.uncheckAll(prunableIds)} />
+                  : null}
+                <Box flexDirection="row" gap={1} flexShrink={0}>
+                  <Button key="check-all" label={`Check all (${count(prunableIds.length)})`} onPress={() => act.checkAll(prunableIds)} />
+                  <Button key="uncheck-all" label="Uncheck all" onPress={() => act.uncheckAll(prunableIds)} />
+                </Box>
               </Box>
             )}
             {paging('')}

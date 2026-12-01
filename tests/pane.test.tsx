@@ -88,7 +88,7 @@ test('remote branches and keep rows have no delete control; prune and flag rows 
   expect(await buttonKeys(ui)).toContain('delete-worktrees:app-merged')
   await ui.press({ key: 'filter-flag' } as any)
   expect(await buttonKeys(ui)).toContain('delete-worktrees:app-dirty')
-  expect((await ui.find({ type: 'Button', key: 'delete-worktrees:app-dirty' } as any))?.text).toBe('Review…')
+  expect((await ui.find({ type: 'Button', key: 'delete-worktrees:app-dirty' } as any))?.text).toBe('🗑')
   await ui.press({ key: 'tab-remote_branches' } as any)
   expect((await buttonKeys(ui)).some((k: string) => k.startsWith('delete') || k.startsWith('check'))).toBe(false)
   expect(await ui.find({ type: 'Text', text: 'view only' } as any)).toBeDefined()
