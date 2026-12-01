@@ -234,7 +234,7 @@ export function checklist(row: ScanRow): CheckLine[] {
     const fine = proof.proofs.map(p => ({ glyph: '✓' as const, text: proofSentence(p) }))
     return verdict === 'prune' ? fine : [...lostLines(proof), ...fine]
   }
-  return evidenceParts(row).map(p => ({ glyph: VERDICT_GLYPH[verdict], text: upper(evidencePhrase(p)) }))
+  return evidenceParts(row).map(p => ({ glyph: VERDICT_GLYPH[verdict], text: upper(evidencePhrase(p)) })).map(l => (l.glyph === '!' && /^Nothing is using it/.test(l.text) ? { ...l, glyph: '✓' as const } : l))
 }
 
 /** `Good to know` lines of a flagged row with a proof: its evidence, less what restates the commit count. */
@@ -341,7 +341,7 @@ const REMOVES: Record<Category, string> = {
   worktrees: 'Deleting removes this folder, and its local branch name if it has one.',
   local_branches: 'Deleting removes the local branch name only.',
   remote_branches: 'This pane never deletes remote branches.',
-  plans: 'Moves everything except the top-level .md notes to the macOS Trash.',
+  plans: 'Trashes the whole plan except its top-level .md notes.',
   tmux: 'Ends the session and everything running in it; its helper sessions end first.',
 }
 const RECHECKS: Record<Category, string> = {

@@ -91,7 +91,7 @@ function whatItIs(row: ScanRow, ago: string): [string, string] {
 function verdictHeading(row: ScanRow): string {
   const verdict = shownVerdict(row)
   if (verdict === 'keep') return 'Why it is kept'
-  if (verdict === 'flag') return row.category === 'plans' ? 'Nothing is using it, but it is not marked finished' : 'Not proven safe: what would be lost'
+  if (verdict === 'flag') return row.category === 'plans' ? 'Why to check first' : 'Not proven safe: what would be lost'
   return row.category === 'plans' ? 'Why it is safe to trash' : 'Why it is safe to delete'
 }
 
@@ -176,15 +176,14 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     return block('Biggest folders inside',
       largest.map(l => {
         const label = `${'  '.repeat(l.path.split('/').length - 1)}${l.path.split('/').pop()}`
-        const scope = `folder-${row.id}/${l.path}`.slice(0, 64)
         const canTrash = !live && !l.path.endsWith('.md')
         return (
-          <Box flexDirection="row" gap={1} paddingX={1} borderStyle="round" borderColor="transparent"
-            hover={canTrash ? { scope, borderColor: HOVER_FILL, backgroundColor: HOVER_FILL } : undefined}>
+          <Box flexDirection="row" gap={1} alignItems="center">
             <Box width={nameWidth} flexShrink={1}><Text wrap="truncate">{label}</Text></Box>
             <Box width={8} flexShrink={0}><Text dimColor>{size(l.size_kb)}</Text></Box>
             {canTrash && (
-              <Box key={scope} hover={{ scope }}>
+              <Box key={`hov-${row.id}/${l.path}`} paddingX={1} borderStyle="round" borderColor="rgba(128,128,128,0.01)"
+                hover={{ borderColor: HOVER_FILL, backgroundColor: HOVER_FILL }}>
                 <Button key={`trash-${row.id}/${l.path}`} plain onPress={() => act.ask(pendingOne(row, l))}><Text color="error">🗑️</Text></Button>
               </Box>
             )}
@@ -192,7 +191,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
         )
       }),
       <Text dimColor wrap="wrap">{live ? "These cannot be trashed while the plan's worktree or tmux session is live."
-        : 'Not in use. Trash a folder to free space and keep the plan and its notes. Folders go to the macOS Trash; the space comes back when you empty it. Trashing a folder takes the folders inside it too.'}</Text>)
+        : '🗑️ moves a folder and everything in it to the macOS Trash. The plan and its notes stay.'}</Text>)
   }
   const body = (row: ScanRow) => {
     const verdict = shownVerdict(row)
@@ -241,7 +240,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
           </Box>
           <Box flexShrink={0}>{action(row)}</Box>
         </Box>
-        <Text wrap="wrap" dimColor={kept}><Text color={look.color}>{look.glyph} {look.label}</Text> · {reasonPhrase(row)}{rowMeta ? <Text dimColor> · {rowMeta}</Text> : null}</Text>
+        <Text wrap="wrap" dimColor={kept}><Text color={look.color}>{look.glyph} {look.label}</Text>{open ? null : <Text> · {reasonPhrase(row)}{rowMeta ? <Text dimColor> · {rowMeta}</Text> : null}</Text>}</Text>
         {result?.status === 'SKIPPED' && <Text color="warning" wrap="wrap">Skipped, left alone: {result.reason}</Text>}
         {open && body(row)}
       </Box>
