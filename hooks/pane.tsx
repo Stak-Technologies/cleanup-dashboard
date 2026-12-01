@@ -220,7 +220,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     const detail = what(row)
     const rowMeta = meta(row, kept)
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" borderStyle="round" borderColor={kept ? 'inactive' : look.color} paddingX={1}>
         <Box flexDirection="row" justifyContent="space-between">
           <Box flexDirection="row" gap={1} flexShrink={1}>
             {hasChecks && isPrunable(row) && <Button key={`check-${row.id}`} plain label={view.checked.includes(row.id) ? '☑' : '☐'} onPress={() => act.check(row.id)} />}
@@ -252,6 +252,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     cost += JSON.stringify(drawRow(rows[previous - 1]!)).length
     if (cost > ROW_BUDGET && previous < first) break
   }
+  if (previous > 0 && previous <= 2) previous = 0
   const paging = (suffix: string) => (first > 0 || last < rows.length) && (
     <Box flexDirection="row" gap={1} alignItems="center">
       <Text dimColor>{first + 1}–{last} of {count(rows.length)}</Text>
@@ -264,7 +265,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
   const shownScans = [...new Set(tabs.map(scanOf))]
   const isScanning = t.prune === 0 && shownScans.some(c => scans.states[c]?.kind === 'idle' || scans.states[c]?.kind === 'scanning')
   const state = scans.states[scan]
-  const selected = (isSelected: boolean, label: string) => (isSelected ? `● ${label}` : label)
+  const chip = (isSelected: boolean, label: string) => (isSelected ? <Text backgroundColor="diffAddedWord" color="success" bold> {label} </Text> : <Text> {label} </Text>)
   const safeLook = lookOf(tab, 'prune')
   return (
     <Box flexDirection="column" gap={1}>
@@ -282,7 +283,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
       <Box flexDirection="row" flexWrap="wrap" gap={1}>
         {tabs.map(c => {
           const safe = safeCount(c)
-          return <Button key={`tab-${c}`} variant="secondary" label={selected(c === tab, safe ? `${CATEGORY_LABELS[c]} · ${count(safe)} safe` : CATEGORY_LABELS[c])} onPress={() => act.tab(c)} />
+          return <Button key={`tab-${c}`} variant="secondary" onPress={() => act.tab(c)}>{chip(c === tab, safe ? `${CATEGORY_LABELS[c]} · ${count(safe)} safe` : CATEGORY_LABELS[c])}</Button>
         })}
       </Box>
       <Text dimColor>{describeState(state, now)}{scans.notes[scan] ? ` · ${scans.notes[scan]}` : ''}</Text>
@@ -292,12 +293,9 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
       {tabRows.length > 0 && (
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="row" flexWrap="wrap" gap={1}>
-            {byFilter.prune.length > 0 && <Button key="filter-prune" variant="secondary"
-              label={selected(filter === 'prune', `${safeLook.glyph} ${safeLook.label} ${count(byFilter.prune.length)}${showsSize ? ` · ${size(sumKb(byFilter.prune))}` : ''}`)} onPress={() => act.filter('prune')} />}
-            {byFilter.flag.length > 0 && <Button key="filter-flag" variant="secondary"
-              label={selected(filter === 'flag', `! Check first ${count(byFilter.flag.length)}`)} onPress={() => act.filter('flag')} />}
-            {byFilter.keep.length > 0 && <Button key="filter-keep" variant="secondary" dimColor
-              label={selected(filter === 'keep', `Keep ${count(byFilter.keep.length)}`)} onPress={() => act.filter('keep')} />}
+            {byFilter.prune.length > 0 && <Button key="filter-prune" variant="secondary" onPress={() => act.filter('prune')}>{chip(filter === 'prune', `${safeLook.glyph} ${safeLook.label} ${count(byFilter.prune.length)}${showsSize ? ` · ${size(sumKb(byFilter.prune))}` : ''}`)}</Button>}
+            {byFilter.flag.length > 0 && <Button key="filter-flag" variant="secondary" onPress={() => act.filter('flag')}>{chip(filter === 'flag', `! Check first ${count(byFilter.flag.length)}`)}</Button>}
+            {byFilter.keep.length > 0 && <Button key="filter-keep" variant="secondary" onPress={() => act.filter('keep')}>{chip(filter === 'keep', `Keep ${count(byFilter.keep.length)}`)}</Button>}
             <Button key="expand-all" label="Expand all" onPress={() => act.expandAll(true)} />
             <Button key="collapse-all" label="Collapse all" onPress={() => act.expandAll(false)} />
           </Box>

@@ -49,7 +49,7 @@ test('the verdict filter shows one kind of row at a time; Keep stays out of sigh
   await openPane($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
   const rowKeys = async () => (await buttonKeys(ui)).filter((k: string) => k.startsWith('toggle-'))
-  expect((await ui.find({ type: 'Button', key: 'filter-prune' } as any))?.props.label).toBe('● ✓ Safe to delete 1 · 2 MB')
+  expect(JSON.stringify(await ui.find({ type: 'Button', key: 'filter-prune' } as any))).toContain('Safe to delete 1 · 2 MB')
   expect(await rowKeys()).toEqual(['toggle-worktrees:app-merged'])
   await ui.press({ key: 'filter-flag' } as any)
   expect(await rowKeys()).toEqual(['toggle-worktrees:app-dirty'])
