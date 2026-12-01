@@ -121,7 +121,7 @@ test('a plan sub-folder goes to the Trash on its own; cancel sends nothing', asy
   expect(calls[0]).toEqual([{ id: 'plans:p1', category: 'plans', name: 'p1', path: null, repo: null, branch: null, sub: 'sessions/big' }])
   expect(await names(ui)).toEqual(['p1', 'p2'])
   expect(await ui.find({ type: 'Button', key: 'trash-plans:p1/sessions/big' } as any)).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^Trashed 1 · Left alone 0\ntrashed p1\/sessions\/big: moved to the Trash/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Deleted 1 · Left alone 0\ndeleted p1\/sessions\/big: moved to the Trash/ })).toBeDefined()
   await ui.unmount()
 })
 

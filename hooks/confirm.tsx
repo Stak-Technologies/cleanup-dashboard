@@ -330,8 +330,8 @@ export function applyResults(scans: Scans, pending: Pending, results: DeleteResu
 
 // --- what an action does: the same words on a row, the batch button and the confirm screen ------------------
 
-export const VERB: Record<Category, string> = { worktrees: 'Delete', local_branches: 'Delete', remote_branches: 'Delete', plans: 'Trash', tmux: 'End' }
-const VERB_ING: Record<Category, string> = { worktrees: 'Deleting', local_branches: 'Deleting', remote_branches: 'Deleting', plans: 'Trashing', tmux: 'Ending' }
+export const VERB: Record<Category, string> = { worktrees: 'Delete', local_branches: 'Delete', remote_branches: 'Delete', plans: 'Delete', tmux: 'End' }
+const VERB_ING: Record<Category, string> = { worktrees: 'Deleting', local_branches: 'Deleting', remote_branches: 'Deleting', plans: 'Deleting', tmux: 'Ending' }
 const NOUN: Record<Category, [string, string]> = {
   worktrees: ['worktree', 'worktrees'], local_branches: ['branch name', 'branch names'], remote_branches: ['remote branch', 'remote branches'],
   plans: ['plan', 'plans'], tmux: ['tmux session', 'tmux sessions'],
@@ -366,10 +366,10 @@ export function whatItDoes(category: Category, verdict: Verdict, isBlocked = fal
 export function actionLabel(pending: Pending): string {
   const [first] = pending.items
   if (!first) return 'Delete'
-  if (first.sub) return 'Trash folder'
+  if (first.sub) return 'Delete folder'
   const n = pending.items.length
   if (n === 1 && first.category === 'tmux') return `End ${first.name}`
-  if (n === 1 && first.category === 'plans') return 'Trash plan'
+  if (n === 1 && first.category === 'plans') return 'Delete plan'
   return `${VERB[first.category]} ${plural(n, ...NOUN[first.category])}`
 }
 
@@ -377,7 +377,7 @@ function confirmTitle(pending: Pending): string {
   const [first] = pending.items
   if (!first) return ''
   const sized = (first.category === 'worktrees' || first.category === 'plans') && pending.sizeKb > 0 ? ` (${size(pending.sizeKb)})` : ''
-  if (first.sub) return `Trash folder ${first.sub} of plan ${first.name}${sized}?`
+  if (first.sub) return `Delete folder ${first.sub} of plan ${first.name}${sized}?`
   if (pending.items.length === 1) return `${VERB[first.category]} ${NOUN[first.category][0]} ${first.name}${sized}?`
   return `${actionLabel(pending)}${sized}?`
 }
@@ -430,8 +430,13 @@ export function drawConfirm(ui: any, pending: Pending, isDeleting: boolean, note
           {category === 'plans' && <Text wrap="wrap">{PUT_BACK}</Text>}
           {(category === 'worktrees' || category === 'local_branches') && <Text dimColor wrap="wrap">{backupLine(pending)}</Text>}
           {!isDeleting && (
-            <Input key="confirm-name" label={`Type ${first?.name} to ${VERB[category].toLowerCase()} it`} placeholder={first?.name} submitLabel={VERB[category].toLowerCase()}
-              onSubmit={(text: string) => act.confirm(text.trim())} />
+            <Box flexDirection="column">
+              <Text wrap="wrap">Type <Text bold>{first?.name}</Text> to {VERB[category].toLowerCase()} it:</Text>
+              <Box width="100%">
+                <Input key="confirm-name" label="Name" placeholder={first?.name} submitLabel={VERB[category]}
+                  onSubmit={(text: string) => act.confirm(text.trim())} />
+              </Box>
+            </Box>
           )}
         </Box>
       )}
