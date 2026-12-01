@@ -173,11 +173,11 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     const live = isLive(row)
     return block('Biggest folders inside',
       largest.map(l => (
-        <Box flexDirection="row" justifyContent="space-between" gap={1}>
-          <Box flexDirection="row" gap={1} flexShrink={1}>
-            <Text>{'  '.repeat(l.path.split('/').length - 1)}{l.path.split('/').pop()}</Text>
-            <Text dimColor>{size(l.size_kb)}</Text>
+        <Box key={`folder-${row.id}/${l.path}`} flexDirection="row" gap={1} hover={{ backgroundColor: 'subtle' }}>
+          <Box width={34} flexShrink={1}>
+            <Text wrap="truncate">{'  '.repeat(l.path.split('/').length - 1)}{l.path.split('/').pop()}</Text>
           </Box>
+          <Box width={9} flexShrink={0}><Text dimColor>{size(l.size_kb)}</Text></Box>
           {!live && !l.path.endsWith('.md') && (
             <Button key={`trash-${row.id}/${l.path}`} plain onPress={() => act.ask(pendingOne(row, l))}><Text color="error">🗑</Text></Button>
           )}
