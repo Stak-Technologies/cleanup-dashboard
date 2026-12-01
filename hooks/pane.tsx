@@ -174,13 +174,15 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     const live = isLive(row)
     const nameWidth = Math.min(34, Math.max(...largest.map(l => '  '.repeat(l.path.split('/').length - 1).length + (l.path.split('/').pop()?.length ?? 0))))
     return block('Biggest folders inside',
+      <Text dimColor size="footnote" wrap="wrap">{live ? "These cannot be trashed while the plan's worktree or tmux session is live."
+        : '🗑️ moves a folder and everything in it to the macOS Trash. The plan and its notes stay.'}</Text>,
       largest.map(l => {
         const label = `${'  '.repeat(l.path.split('/').length - 1)}${l.path.split('/').pop()}`
         const canTrash = !live && !l.path.endsWith('.md')
         return (
           <Box flexDirection="row" gap={1} alignItems="center">
             <Box width={nameWidth} flexShrink={1}><Text wrap="truncate">{label}</Text></Box>
-            <Box width={8} flexShrink={0}><Text dimColor>{size(l.size_kb)}</Text></Box>
+            <Box width={8} flexShrink={0}><Text dimColor tabular>{size(l.size_kb)}</Text></Box>
             {canTrash && (
               <Box key={`hov-${row.id}/${l.path}`} paddingX={1} borderStyle="round" borderColor="rgba(128,128,128,0.01)"
                 hover={{ borderColor: HOVER_FILL, backgroundColor: HOVER_FILL }}>
@@ -189,9 +191,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
             )}
           </Box>
         )
-      }),
-      <Text dimColor wrap="wrap">{live ? "These cannot be trashed while the plan's worktree or tmux session is live."
-        : '🗑️ moves a folder and everything in it to the macOS Trash. The plan and its notes stay.'}</Text>)
+      }))
   }
   const body = (row: ScanRow) => {
     const verdict = shownVerdict(row)
@@ -211,11 +211,11 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
         {remote && verdict !== 'keep' && (
           <Box flexDirection="column">
             {verdict === 'flag' && <Text color="warning" wrap="wrap">Not proven safe: look at the commits first.</Text>}
-            <Text dimColor wrap="wrap">This pane never deletes remote branches. To delete it yourself:</Text>
+            <Text dimColor size="footnote" wrap="wrap">This pane never deletes remote branches. To delete it yourself:</Text>
             <Text mono wrap="wrap">git -C {row.repo} push origin --delete {row.name}</Text>
           </Box>
         )}
-        {!remote && <Text dimColor wrap="wrap">{rowDoes(row)}</Text>}
+        {!remote && <Text dimColor size="footnote" wrap="wrap">{rowDoes(row)}</Text>}
         {row.category === 'plans' && subFolders(row)}
       </Box>
     )
@@ -309,7 +309,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
             <Button key="expand-all" label="Expand all" onPress={() => act.expandAll(true)} />
             <Button key="collapse-all" label="Collapse all" onPress={() => act.expandAll(false)} />
           </Box>
-          <Text dimColor wrap="wrap">{explainer(tab, filter, trunkWords(settings))}</Text>
+          <Text dimColor size="footnote" wrap="wrap">{explainer(tab, filter, trunkWords(settings))}</Text>
           <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
             {hasChecks && (
               <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">

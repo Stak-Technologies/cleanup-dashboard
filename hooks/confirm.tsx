@@ -234,7 +234,7 @@ export function checklist(row: ScanRow): CheckLine[] {
     const fine = proof.proofs.map(p => ({ glyph: '✓' as const, text: proofSentence(p) }))
     return verdict === 'prune' ? fine : [...lostLines(proof), ...fine]
   }
-  return evidenceParts(row).map(p => ({ glyph: VERDICT_GLYPH[verdict], text: upper(evidencePhrase(p)) })).map(l => (l.glyph === '!' && /^Nothing is using it/.test(l.text) ? { ...l, glyph: '✓' as const } : l))
+  return evidenceParts(row).map(p => ({ glyph: VERDICT_GLYPH[verdict], text: upper(evidencePhrase(p)) })).map(l => (l.glyph !== '!' ? l : /^Nothing is using it/.test(l.text) ? { ...l, glyph: '✓' as const } : /\banswered\b/i.test(l.text) ? { ...l, glyph: '•' as const } : l))
 }
 
 /** `Good to know` lines of a flagged row with a proof: its evidence, less what restates the commit count. */
@@ -402,7 +402,7 @@ export function drawConfirm(ui: any, pending: Pending, isDeleting: boolean, note
   return (
     <Box flexDirection="column" gap={1}>
       <Text bold>{confirmTitle(pending)}</Text>
-      {category === 'plans' ? <Text dimColor wrap="wrap">{TRASH_NOTE}</Text> : <Text dimColor wrap="wrap">{whatItDoes(category, 'prune')}</Text>}
+      {category === 'plans' ? <Text dimColor size="footnote" wrap="wrap">{TRASH_NOTE}</Text> : <Text dimColor size="footnote" wrap="wrap">{whatItDoes(category, 'prune')}</Text>}
       {category === 'tmux' && <Text color="error" bold wrap="wrap">{TMUX_WARNING}</Text>}
       {listed.length > 0 && (
         <Box flexDirection="column">
@@ -428,7 +428,7 @@ export function drawConfirm(ui: any, pending: Pending, isDeleting: boolean, note
             ))}
           </Box>
           {category === 'plans' && <Text wrap="wrap">{PUT_BACK}</Text>}
-          {(category === 'worktrees' || category === 'local_branches') && <Text dimColor wrap="wrap">{backupLine(pending)}</Text>}
+          {(category === 'worktrees' || category === 'local_branches') && <Text dimColor size="footnote" wrap="wrap">{backupLine(pending)}</Text>}
           {!isDeleting && (
             <Box flexDirection="column">
               <Text wrap="wrap">Type <Text bold>{first?.name}</Text> to {VERB[category].toLowerCase()} it:</Text>
