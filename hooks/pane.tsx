@@ -275,7 +275,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
   const shownScans = [...new Set(tabs.map(scanOf))]
   const isScanning = t.prune === 0 && shownScans.some(c => scans.states[c]?.kind === 'idle' || scans.states[c]?.kind === 'scanning')
   const state = scans.states[scan]
-  const chip = (isSelected: boolean, label: string) => (isSelected ? <Text backgroundColor="diffAddedWord" color="success" bold> {label} </Text> : <Text> {label} </Text>)
+  const chipVariant = (isSelected: boolean) => (isSelected ? 'primary' as const : 'secondary' as const)
   const safeLook = lookOf(tab, 'prune')
   return (
     <Box flexDirection="column" gap={1}>
@@ -293,7 +293,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
       <Box flexDirection="row" flexWrap="wrap" gap={1}>
         {tabs.map(c => {
           const safe = safeCount(c)
-          return <Button key={`tab-${c}`} variant="secondary" onPress={() => act.tab(c)}>{chip(c === tab, safe ? `${CATEGORY_LABELS[c]} · ${count(safe)} safe` : CATEGORY_LABELS[c])}</Button>
+          return <Button key={`tab-${c}`} variant={chipVariant(c === tab)} label={safe ? `${CATEGORY_LABELS[c]} · ${count(safe)} safe` : CATEGORY_LABELS[c]} onPress={() => act.tab(c)} />
         })}
       </Box>
       <Text dimColor>{describeState(state, now)}{scans.notes[scan] ? ` · ${scans.notes[scan]}` : ''}</Text>
@@ -303,15 +303,13 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
       {tabRows.length > 0 && (
         <Box flexDirection="column" gap={1}>
           <Box flexDirection="row" flexWrap="wrap" gap={1}>
-            {byFilter.prune.length > 0 && <Button key="filter-prune" variant="secondary" onPress={() => act.filter('prune')}>{chip(filter === 'prune', `${safeLook.glyph} ${safeLook.label} ${count(byFilter.prune.length)}${showsSize ? ` · ${size(sumKb(byFilter.prune))}` : ''}`)}</Button>}
-            {byFilter.flag.length > 0 && <Button key="filter-flag" variant="secondary" onPress={() => act.filter('flag')}>{chip(filter === 'flag', `! Check first ${count(byFilter.flag.length)}`)}</Button>}
-            {byFilter.keep.length > 0 && <Button key="filter-keep" variant="secondary" onPress={() => act.filter('keep')}>{chip(filter === 'keep', `Keep ${count(byFilter.keep.length)}`)}</Button>}
-            <Button key="expand-all" label="Expand all" onPress={() => act.expandAll(true)} />
-            <Button key="collapse-all" label="Collapse all" onPress={() => act.expandAll(false)} />
+            {byFilter.prune.length > 0 && <Button key="filter-prune" variant={chipVariant(filter === 'prune')} label={`${safeLook.glyph} ${safeLook.label} ${count(byFilter.prune.length)}${showsSize ? ` · ${size(sumKb(byFilter.prune))}` : ''}`} onPress={() => act.filter('prune')} />}
+            {byFilter.flag.length > 0 && <Button key="filter-flag" variant={chipVariant(filter === 'flag')} label={`! Check first ${count(byFilter.flag.length)}`} onPress={() => act.filter('flag')} />}
+            {byFilter.keep.length > 0 && <Button key="filter-keep" variant={chipVariant(filter === 'keep')} label={`Keep ${count(byFilter.keep.length)}`} onPress={() => act.filter('keep')} />}
           </Box>
           <Text dimColor size="footnote" wrap="wrap">{explainer(tab, filter, trunkWords(settings))}</Text>
           <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
-            {hasChecks && (
+            {hasChecks ? (
               <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
                 {checked.length > 0
                   ? <Button key="delete-checked" onPress={() => act.ask(pendingBatch(checked))}>
@@ -323,8 +321,11 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
                   <Button key="uncheck-all" label="Uncheck all" onPress={() => act.uncheckAll(prunableIds)} />
                 </Box>
               </Box>
-            )}
-            {paging('')}
+            ) : <Box />}
+            <Box flexDirection="row" gap={1} alignItems="center">
+              {paging('')}
+              <Button key="expand-toggle" label={view.expandAll ? 'Collapse all' : 'Expand all'} onPress={() => act.expandAll(!view.expandAll)} />
+            </Box>
           </Box>
         </Box>
       )}

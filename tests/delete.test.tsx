@@ -128,7 +128,7 @@ test('a plan sub-folder goes to the Trash on its own; cancel sends nothing', asy
 test('a plan whose worktree or tmux session is live offers no sub-folder to trash', async ($, on) => {
   const { ui, calls } = await open($, on, items => items.map(i => ({ id: i.id, status: 'REMOVED', reason: 'moved to the Trash' })))
   await ui.press({ key: 'tab-plans' } as any)
-  await ui.press({ key: 'expand-all' } as any)
+  await ui.press({ key: 'expand-toggle' } as any)
   expect(await ui.find({ type: 'Button', key: 'trash-plans:p1/sessions/big' } as any)).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'trash-plans:p2/sessions' } as any)).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: "These cannot be trashed while the plan's worktree or tmux session is live." } as any)).toBeDefined()

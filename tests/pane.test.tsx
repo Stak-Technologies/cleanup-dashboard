@@ -61,7 +61,7 @@ test('the verdict filter shows one kind of row at a time; Keep stays out of sigh
   await ui.unmount()
 })
 
-test('a row opens on its name; Expand all opens every row and Collapse all closes them', async ($, on) => {
+test('a row opens on its name; one toggle reads Expand all, opens every row, then reads Collapse all and closes them', async ($, on) => {
   await openPane($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
   const whatItIs = async () => (await ui.findAll({ type: 'Text', text: 'What it is' } as any)).length
@@ -72,13 +72,15 @@ test('a row opens on its name; Expand all opens every row and Collapse all close
   await ui.press({ key: 'toggle-worktrees:app-merged' } as any)
   expect(await whatItIs()).toBe(0)
   await ui.press({ key: 'tab-local_branches' } as any)
-  await ui.press({ key: 'expand-all' } as any)
+  expect(await ui.find({ type: 'Button', label: 'Expand all' } as any)).toBeDefined()
+  await ui.press({ key: 'expand-toggle' } as any)
   expect(await whatItIs()).toBe(1)
+  expect(await ui.find({ type: 'Button', label: 'Collapse all' } as any)).toBeDefined()
   await ui.press({ key: 'toggle-local_branches:f/old' } as any)
   expect(await whatItIs()).toBe(0)
-  await ui.press({ key: 'expand-all' } as any)
-  await ui.press({ key: 'collapse-all' } as any)
+  await ui.press({ key: 'expand-toggle' } as any)
   expect(await whatItIs()).toBe(0)
+  expect(await ui.find({ type: 'Button', label: 'Expand all' } as any)).toBeDefined()
   await ui.unmount()
 })
 
