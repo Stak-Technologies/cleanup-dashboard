@@ -173,16 +173,18 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     const live = isLive(row)
     return block('Biggest folders inside',
       largest.map(l => (
-        <Box flexDirection="row" gap={1}>
-          <Text>{'  '.repeat(l.path.split('/').length - 1)}{l.path.split('/').pop()}</Text>
-          <Text dimColor>{size(l.size_kb)}</Text>
+        <Box flexDirection="row" justifyContent="space-between" gap={1}>
+          <Box flexDirection="row" gap={1} flexShrink={1}>
+            <Text>{'  '.repeat(l.path.split('/').length - 1)}{l.path.split('/').pop()}</Text>
+            <Text dimColor>{size(l.size_kb)}</Text>
+          </Box>
           {!live && !l.path.endsWith('.md') && (
-            <Button key={`trash-${row.id}/${l.path}`} onPress={() => act.ask(pendingOne(row, l))}><Text color="error">Trash folder</Text></Button>
+            <Button key={`trash-${row.id}/${l.path}`} plain onPress={() => act.ask(pendingOne(row, l))}><Text color="error">🗑</Text></Button>
           )}
         </Box>
       )),
       <Text dimColor wrap="wrap">{live ? "These cannot be trashed while the plan's worktree or tmux session is live."
-        : 'Not in use. Trash a folder to free space and keep the plan and its notes. Folders go to the macOS Trash; the space comes back when you empty it. Trashing a folder takes the folders inside it too.'}</Text>)
+        : 'Not in use. Press 🗑 on a folder to free space and keep the plan and its notes. Folders go to the macOS Trash; the space comes back when you empty it. Trashing a folder takes the folders inside it too.'}</Text>)
   }
   const body = (row: ScanRow) => {
     const verdict = shownVerdict(row)
@@ -222,13 +224,14 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     return (
       <Box flexDirection="column" borderStyle="round" borderColor={kept ? 'inactive' : look.color} paddingX={1}>
         <Box flexDirection="row" justifyContent="space-between">
-          <Box flexDirection="row" gap={1} flexShrink={1}>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={1} flexShrink={1} flexGrow={1}>
             {hasChecks && isPrunable(row) && <Button key={`check-${row.id}`} plain label={view.checked.includes(row.id) ? '☑' : '☐'} onPress={() => act.check(row.id)} />}
             <Button key={`toggle-${row.id}`} plain onPress={() => act.toggle(row.id)}>
-              {open ? '▾ ' : '▸ '}<Text bold={!kept} dimColor={kept}>{row.name}</Text>{detail && <Text dimColor> · {detail}</Text>}
+              {open ? '▾ ' : '▸ '}<Text bold={!kept} dimColor={kept}>{row.name}</Text>
             </Button>
+            {detail && <Text dimColor>· {detail}</Text>}
           </Box>
-          {action(row)}
+          <Box flexShrink={0}>{action(row)}</Box>
         </Box>
         <Text wrap="wrap" dimColor={kept}><Text color={look.color}>{look.glyph} {look.label}</Text> · {reasonPhrase(row)}{rowMeta ? <Text dimColor> · {rowMeta}</Text> : null}</Text>
         {result?.status === 'SKIPPED' && <Text color="warning" wrap="wrap">Skipped, left alone: {result.reason}</Text>}
