@@ -9,7 +9,6 @@ const ORDER: Record<Verdict, number> = { orphan: 0, prune: 1, flag: 2, keep: 3 }
 const HOVER_FILL = 'rgba(128,128,128,0.16)'
 const ROW_BUDGET = 40_000
 const FILTERS: VerdictFilter[] = ['prune', 'flag', 'keep']
-const BRANCH_CLIP = 40
 
 type Look = { glyph: string; label: string; color?: string }
 const VERDICT_LOOK: Record<Verdict, Look> = {
@@ -69,14 +68,19 @@ function explainer(tab: Category, filter: VerdictFilter, trunks: string): string
 
 const repoName = (row: ScanRow) => row.repo?.split('/').pop() ?? 'an unknown repo'
 const shortHead = (row: ScanRow) => row.head?.slice(0, 8) ?? '?'
+const branchText = (row: ScanRow) => row.branch ?? `None (scratch copy at commit ${shortHead(row)})`
+const lastCommitText = (row: ScanRow) => (typeof row.facts.last_commit === 'string' ? row.facts.last_commit : 'merge commits only')
+
+const workText = (row: ScanRow) => {
+  const { work_summary: summary } = row.facts
+  return typeof summary === 'string' && summary ? summary : `A worktree of ${repoName(row)}. Last commit: ${lastCommitText(row)}.`
+}
 
 function whatItIs(row: ScanRow, ago: string): [string, string] {
   const sized = `${size(row.size_kb)} · changed ${ago} ago`
   switch (row.category) {
     case 'worktrees':
-      return [row.branch ? `A worktree: an extra working copy of ${repoName(row)}, on branch ${row.branch}.`
-        : `A worktree: an extra working copy of ${repoName(row)}, not on a branch (a scratch copy at commit ${shortHead(row)}).`,
-      `${tilde(row.path ?? row.name)} · ${sized}`]
+      return [workText(row), `${tilde(row.path ?? row.name)} · ${sized}`]
     case 'local_branches': return [`A local branch in ${repoName(row)}.`, `Latest commit ${shortHead(row)} · ${ago} ago`]
     case 'remote_branches': return [`A branch on the remote (origin) of ${repoName(row)}.`, `Latest commit ${shortHead(row)} · ${ago} ago`]
     case 'plans': return [`A plan folder: ${tilde(row.path ?? row.name)}.`, sized]
@@ -140,7 +144,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     return `${size(row.size_kb)}${isKept ? '' : ` · changed ${ago(row)} ago`}`
   }
   const what = (row: ScanRow) => {
-    if (tab === 'worktrees') return row.branch ? (row.branch.length > BRANCH_CLIP ? `${row.branch.slice(0, BRANCH_CLIP - 1)}…` : row.branch) : 'no branch'
+    if (tab === 'worktrees') return repoName(row)
     if ((tab === 'local_branches' || tab === 'remote_branches') && settings.repos.length > 1) return row.repo?.split('/').pop() ?? ''
     return ''
   }
@@ -204,7 +208,10 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
     const remote = row.category === 'remote_branches'
     return (
       <Box flexDirection="column" paddingLeft={2} marginTop={1} gap={1}>
-        {block('What it is', <Text wrap="wrap">{sentence}</Text>, <Text dimColor wrap="wrap">{facts}</Text>)}
+        {block('What it is', <Text wrap="wrap">{sentence}</Text>,
+          row.category === 'worktrees' && <Text wrap="wrap">Branch: {branchText(row)}</Text>,
+          row.category === 'worktrees' && <Text wrap="wrap">Last commit: {lastCommitText(row)}</Text>,
+          <Text dimColor wrap="wrap">{facts}</Text>)}
         {block(verdictHeading(row), lineList(lost))}
         {fine.length > 0 && block('Checked and fine', lineList(fine))}
         {known.length > 0 && block('Good to know', lineList(known.map(text => ({ glyph: '•', text }))))}
@@ -240,6 +247,7 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
           </Box>
           <Box flexShrink={0}>{action(row)}</Box>
         </Box>
+        {row.category === 'worktrees' && !open && <Text dimColor wrap="wrap">Branch: {branchText(row)} · Last commit: {lastCommitText(row)}</Text>}
         <Text wrap="wrap" dimColor={kept}><Text color={look.color}>{look.glyph} {look.label}</Text>{open ? null : <Text> · {reasonPhrase(row)}{rowMeta ? <Text dimColor> · {rowMeta}</Text> : null}</Text>}</Text>
         {result?.status === 'SKIPPED' && <Text color="warning" wrap="wrap">Skipped, left alone: {result.reason}</Text>}
         {open && body(row)}
@@ -296,7 +304,9 @@ export function drawPane(ui: any, scans: Scans, settings: DashboardSettings, vie
           return <Button key={`tab-${c}`} variant={chipVariant(c === tab)} label={safe ? `${CATEGORY_LABELS[c]} · ${count(safe)} safe` : CATEGORY_LABELS[c]} onPress={() => act.tab(c)} />
         })}
       </Box>
-      <Text dimColor>{describeState(state, now)}{scans.notes[scan] ? ` · ${scans.notes[scan]}` : ''}</Text>
+      <Text dimColor>{state?.kind === 'scanning' && tabRows.length > 0 && scans.generatedAt[scan] !== null
+        ? `Showing the scan from ${age(now / 1000 - (scans.generatedAt[scan] as number))} ago · rescanning ${state.n}/${state.m || '?'}`
+        : describeState(state, now)}{scans.notes[scan] ? ` · ${scans.notes[scan]}` : ''}</Text>
       {tabRows.length === 0 && (state?.kind === 'failed' || state?.kind === 'stalled'
         ? <Text color="error" wrap="wrap">The scan did not finish, so nothing is listed here. Press Refresh to try again.</Text>
         : <Text dimColor>{state?.kind === 'idle' || state?.kind === 'scanning' ? 'Scanning… items appear when it finishes.' : 'Nothing here.'}</Text>)}

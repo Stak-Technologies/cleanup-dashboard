@@ -76,10 +76,10 @@ export function drawSettings(ui: any, settings: DashboardSettings, discovered: s
       ))}
       {unpicked.length > 0 && (
         <Select key="pick-repo" label="Add a found repo" options={unpicked.map(path => ({ value: path, label: shortPath(path, home) }))}
-          onSelect={(path: string) => act.save(s => ({ ...s, repos: addRepo(s.repos, path) }))} />
+          onSelect={(path: string) => act.save(s => ({ ...s, repos: addRepo(s.repos, path, home) }))} />
       )}
       <Input key="manual-repo" label="Add a repo by path" placeholder="/path/to/repo" submitLabel="add"
-        onSubmit={(path: string) => act.save(s => ({ ...s, repos: addRepo(s.repos, path) }))} />
+        onSubmit={(path: string) => act.save(s => ({ ...s, repos: addRepo(s.repos, path, home) }))} />
       <Input key="search-roots" label="Find repos under" value={settings.searchRoots.join(', ')} placeholder="~/code, ~/Projects"
         onSubmit={(text: string) => act.save(s => ({ ...s, searchRoots: text.split(',').map(t => t.trim()).filter(Boolean) }))} />
       <Box flexDirection="row" gap={1}>

@@ -2,8 +2,12 @@
 
 A Claude Code mod: a pane beside the chat that lists your git worktrees, plan folders, local and remote
 branches and tmux sessions, with each one's size, age and a **prune / flag / keep** verdict. It deletes only
-what it has *proven* safe to delete. Scans run in the background from a cache, so opening the pane costs no
-model tokens and a refresh with nothing changed takes seconds.
+what it has *proven* safe to delete. Scans run in the background from a cache, so a
+refresh with nothing changed takes seconds.
+
+The worktree scan also writes one sentence about the work in each worktree: it sends the worktree's name,
+branch, PR title and recent commit subjects to Claude Haiku through your own `claude` login. That uses model
+tokens, once per new or changed worktree. To turn it off, set `summary_command` to `["false"]`.
 
 ## Install
 

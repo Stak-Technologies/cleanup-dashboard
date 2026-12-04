@@ -1,4 +1,5 @@
 import json
+import sys
 
 from conftest import write_config
 from fixtures import git
@@ -62,3 +63,34 @@ def test_a_worktree_with_thousands_of_ignored_files_keeps_the_output_small(tmp_p
     facts = {i["name"]: i for i in json.loads((out / "worktrees.json").read_text())["items"]}["app-unique-ignored"]["facts"]
     assert len(facts["unique_ignored"]) == 20
     assert facts["unique_ignored_count"] == 501
+
+
+def test_last_commit_subject_skips_merges_and_clips():
+    from cleanup_scan.worktrees import last_commit_subject
+    assert last_commit_subject(["a1 Merge branch 'x'", "b2 Add ledger return handling"]) == "Add ledger return handling"
+    assert last_commit_subject(["a1 Merge branch 'x'"]) is None
+    assert last_commit_subject([]) is None
+    clipped = last_commit_subject(["c3 " + "x" * 200])
+    assert len(clipped) == 80 and clipped.endswith("…")
+
+
+def test_a_worktree_row_carries_a_one_sentence_summary_written_from_its_branch_and_commits(tmp_path, repo_ro):
+    script = tmp_path / "summarize.py"
+    script.write_text(
+        "import json, sys\n"
+        "text = sys.stdin.read()\n"
+        "items = json.loads(text[text.index('{\\n') if '{\\n' in text else text.index('{'):])\n"
+        "print(json.dumps({k: 'Work on ' + (v['branch'] or v['name']) + '.' for k, v in items.items()}))\n")
+    config, out = write_config(tmp_path, repo_ro, summary_command=[sys.executable, str(script)]), tmp_path / "out"
+    assert jobs.run_scan("worktrees", config, out) == 0
+    rows = {i["name"]: i for i in json.loads((out / "worktrees.json").read_text())["items"]}
+    assert rows["app-ahead-local"]["facts"]["work_summary"].startswith("Work on ")
+    cached = json.loads((out / "summaries.json").read_text())
+    assert len(cached) >= len(rows) - 2
+
+
+def test_a_failing_summarizer_leaves_the_sentence_empty_not_the_scan_broken(tmp_path, repo_ro):
+    config, out = write_config(tmp_path, repo_ro), tmp_path / "out"
+    assert jobs.run_scan("worktrees", config, out) == 0
+    rows = json.loads((out / "worktrees.json").read_text())["items"]
+    assert rows and all(r["facts"]["work_summary"] is None for r in rows)

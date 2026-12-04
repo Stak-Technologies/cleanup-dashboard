@@ -11,6 +11,7 @@ Every key is optional. An unknown key is an error that names it.
 | `categories` | all on | `worktrees`, `plans`, `local_branches`, `remote_branches`, `tmux`: `true` or `false` |
 | `noise.extra` | `[]` | Extra regexes for the scan's legacy evidence text only. They never affect the delete proof |
 | `gh_command` | `["gh"]` | How to run the GitHub CLI |
+| `summary_command` | `["claude", "-p", "--model", "haiku"]` | Writes the one-sentence work summary for each worktree; `["false"]` turns it off |
 | `tmux.infra` | `{}` | `{"session-name": "why it stays"}`: sessions never offered for deletion |
 | `tmux.lane_state_dir`, `tmux.lane_sh`, `tmux.checkpoint_dir` | none | Where a lane launcher keeps state, its script, and session checkpoints (optional) |
 | `tmux.sample_secs` | `20` | CPU sample window for "is this session busy"; the delete takes a fresh sample of this length |

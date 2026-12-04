@@ -649,3 +649,102 @@ def test_safe02_m2_tmux_error_is_flag_and_no_tmux_or_no_server_passes(tmp_path, 
     result = prove_one(f, tmp_path, wt_target(p))
     assert result["verdict"] == "prune", result["unproven"]
     assert any("tmux is not installed" in line for line in result["proofs"]), result["proofs"]
+
+
+# --- SAFE-02 warm cache when trunk moves: reuse what trunk cannot change, re-prove what it can -------------
+
+def scan_rows(config, out):
+    assert jobs.run_scan("worktrees", config, out) == 0
+    doc = json.loads((out / "worktrees.json").read_text())
+    return {r["path"]: r for r in doc["items"]}, doc["stats"]
+
+
+def count_calls(monkeypatch, module, name):
+    """Records each call to the real function and still runs it."""
+    real, calls = getattr(module, name), []
+
+    def counted(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(module, name, counted)
+    return calls
+
+
+def with_shared_data(f, rel="data/deep/notes.db", text="rows\n"):
+    """A worktree on staging whose only ignored data file has an identical copy in the canonical checkout."""
+    p = pf.worktree(f, "x")
+    for root in (f["repo"], p):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    return p
+
+
+def test_safe02_trunk_move_reuses_facts_and_the_data_comparison(tmp_path, monkeypatch):
+    f = pf.base_repo(tmp_path / "r")
+    p = with_shared_data(f)
+    commit(p, "x.txt", "x\n", "work")
+    config, out = pf.config([f], tmp_path), tmp_path / "scan"
+    scan_rows(config, out)
+    pf.land_on_staging(f, {"other.txt": "o\n"}, "unrelated staging work")
+    compared = count_calls(monkeypatch, proof, "compare_data_files")
+    commits_checked = count_calls(monkeypatch, proof, "check_commits")
+    warm, stats = scan_rows(config, out)
+    assert stats["reused"] == stats["total"] == 1
+    assert compared == []
+    assert len(commits_checked) == 1
+    cold, _ = scan_rows(config, tmp_path / "cold")
+    assert warm == cold
+
+
+def test_safe02_trunk_move_still_updates_the_verdict_both_ways(tmp_path):
+    f = pf.base_repo(tmp_path / "r")
+    p = pf.worktree(f, "x")
+    commit(p, "x.txt", "x\n", "work")
+    before = git(f["repo"], "rev-parse", "origin/staging")
+    config, out = pf.config([f], tmp_path), tmp_path / "scan"
+
+    def row_state():
+        rows, stats = scan_rows(config, out)
+        row = rows[str(p)]
+        return row["facts"]["proof"]["verdict"], row["verdict"], row["facts"]["ancestor_of_trunk"], stats
+
+    proven, legacy, ancestor, _ = row_state()
+    assert (proven, ancestor) == ("flag", False) and legacy != "prune"
+    git(p, "push", "-q", "origin", "HEAD:staging")
+    git(f["repo"], "fetch", "-q", "origin")
+    proven, legacy, ancestor, stats = row_state()
+    assert (proven, legacy, ancestor) == ("prune", "prune", True)
+    assert stats["reused"] == stats["total"] == 1
+    git(f["repo"], "push", "-q", "--force", "origin", f"{before}:refs/heads/staging")
+    git(f["repo"], "fetch", "-q", "origin")
+    proven, legacy, ancestor, stats = row_state()
+    assert (proven, ancestor) == ("flag", False) and legacy != "prune"
+    assert stats["reused"] == stats["total"] == 1
+
+
+def test_safe02_a_changed_ignored_file_invalidates_the_cached_data_comparison(tmp_path, monkeypatch):
+    f = pf.base_repo(tmp_path / "r")
+    p = with_shared_data(f)
+    config, out = pf.config([f], tmp_path), tmp_path / "scan"
+    rows, _ = scan_rows(config, out)
+    assert rows[str(p)]["facts"]["proof"]["verdict"] == "prune", rows[str(p)]["facts"]["proof"]
+    compared = count_calls(monkeypatch, proof, "compare_data_files")
+    (p / "data/deep/notes.db").write_text("rows\nedited only in the worktree\n")
+    rows, _ = scan_rows(config, out)
+    shown = rows[str(p)]["facts"]["proof"]
+    assert shown["verdict"] == "flag"
+    assert {(u["check"], u.get("path")) for u in shown["unproven"]} == {("D", "data/deep/notes.db")}
+    assert len(compared) == 1
+
+
+def test_safe02_a_changed_copy_elsewhere_invalidates_the_cached_data_comparison(tmp_path):
+    f = pf.base_repo(tmp_path / "r")
+    p = with_shared_data(f)
+    config, out = pf.config([f], tmp_path), tmp_path / "scan"
+    rows, _ = scan_rows(config, out)
+    assert rows[str(p)]["facts"]["proof"]["verdict"] == "prune"
+    (f["repo"] / "data/deep/notes.db").write_text("rows\nedited only in the canonical checkout\n")
+    rows, _ = scan_rows(config, out)
+    shown = rows[str(p)]["facts"]["proof"]
+    assert shown["verdict"] == "flag"
+    assert {(u["check"], u.get("path")) for u in shown["unproven"]} == {("D", "data/deep/notes.db")}

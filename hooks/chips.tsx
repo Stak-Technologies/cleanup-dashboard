@@ -2,8 +2,8 @@ import type { RepoSetting } from '../types'
 
 export const DEFAULT_INTEGRATION = ['staging', 'main']
 
-export function addRepo(list: readonly RepoSetting[], rawPath: string): RepoSetting[] {
-  const path = rawPath.trim().replace(/\/+$/, '')
+export function addRepo(list: readonly RepoSetting[], rawPath: string, home = ''): RepoSetting[] {
+  const path = rawPath.trim().replace(/\/+$/, '').replace(/^~(?=\/|$)/, home && home.replace(/\/+$/, ''))
   if (!path || list.some(repo => repo.path === path)) return [...list]
   return [...list, { path, integrationBranches: [...DEFAULT_INTEGRATION] }]
 }

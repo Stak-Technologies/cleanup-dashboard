@@ -171,15 +171,15 @@ test('a list longer than the pane shows says how many are not shown, and the bac
 const FLAGGED_OTHERS = {
   worktrees: [], branches: [],
   plans: [withProof(row('plans', 'p3', 'flag', 2048, 'no worktree, live lane or open PR remains; status: executing', null), { gate: { allowed: true, blockers: [], hints: ['status: executing'] } })],
-  tmux: [row('tmux', 'stak-dev-3000', 'flag', 1024, 'idle, no checkpoint/PAUSED evidence: confirm with its owner', null)],
+  tmux: [row('tmux', 'acme-dev-3000', 'flag', 1024, 'idle, no checkpoint/PAUSED evidence: confirm with its owner', null)],
 }
 const BACKUP_PROMISE = /backup|bundle|tar of|kept 30 days|purged/i
 
 test('P0: a flagged tmux session or plan promises no backup; ending tmux says it cannot be undone and the row lines show what is lost', async ($, on) => {
-  const { ui, calls } = await open($, on, items => items.map(i => ({ id: i.id, status: 'REMOVED', reason: 'killed stak-dev-3000' })), FLAGGED_OTHERS)
+  const { ui, calls } = await open($, on, items => items.map(i => ({ id: i.id, status: 'REMOVED', reason: 'killed acme-dev-3000' })), FLAGGED_OTHERS)
   await ui.press({ key: 'tab-tmux' } as any)
-  await ui.press({ key: 'delete-tmux:stak-dev-3000' } as any)
-  expect((await ui.find({ type: 'Text', text: /^End tmux session stak-dev-3000\?$/ }))).toBeDefined()
+  await ui.press({ key: 'delete-tmux:acme-dev-3000' } as any)
+  expect((await ui.find({ type: 'Text', text: /^End tmux session acme-dev-3000\?$/ }))).toBeDefined()
   const warning = await ui.find({ type: 'Text', text: 'Ending it stops everything running in it. Nothing is saved first. This cannot be undone.' } as any)
   expect([warning?.props.color, warning?.props.bold]).toEqual(['error', true])
   expect(await ui.find({ type: 'Text', text: /! Idle, with nothing saved: ending it loses whatever it was doing$/ })).toBeDefined()

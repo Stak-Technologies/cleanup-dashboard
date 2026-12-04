@@ -28,7 +28,7 @@ LISTED_MAX = 50
 # worktree is flagged as bulk local data instead of compared file by file (model-review-checks 3.14).
 BULK_FILES = 20_000
 # Part of every scan's proof fingerprint, so a cached proof made under older rules is never shown again.
-PROOF_RULES = 3
+PROOF_RULES = 4
 
 
 def git(cwd, *args, text=True, input=None):
@@ -340,8 +340,18 @@ def pin_of(path, inv, head):
                        "unreadable": inv["unreadable"], "files": {rel: _stat(os.path.join(path, rel)) for rel in files}})
 
 
-def check_files(r, path, inv, batch_roots, other_checkouts):
-    """(proof lines, unproven list) for checks B, C and D."""
+def local_files(inv):
+    """The part of an inventory that checks B-D read after it is taken; small enough to cache."""
+    changed = sorted(inv["changed"])
+    return {"flags": inv["flags"], "unmerged": inv["unmerged"], "submodules": inv["submodules"],
+            "nested": inv["nested"], "unreadable": inv["unreadable"], "changed": changed,
+            "untracked": inv["untracked"], "candidate_count": len(inv["candidates"]),
+            "index": {rel: inv["index"][rel] for rel in changed + inv["unmerged"] if rel in inv["index"]}}
+
+
+def check_files(r, path, inv, data_unproven):
+    """(proof lines, unproven list) for checks B, C and D. `inv` is `local_files` of an inventory and
+    `data_unproven` its `compare_data_files` list (None when there are too many files to compare)."""
     unproven = [{"check": "B", "path": rel, "reason": f"{why} bit set: git hides edits to it"} for rel, why in inv["flags"]]
     unproven += [{"check": "B", "path": rel, "reason": "unmerged (conflict) entry",
                   "stage_blobs": {stage: sha for _, sha, stage in inv["index"].get(rel, [])},
@@ -381,19 +391,13 @@ def check_files(r, path, inv, batch_roots, other_checkouts):
         if not r.in_integration(rel, _mode(full), hashes.get(rel) or "?"):
             unproven.append({"check": "C", "path": rel, "content": hashes.get(rel),
                              "reason": f"untracked file not in {where}"})
-    bulk = len(inv["candidates"]) > BULK_FILES
-    if bulk:
+    if inv["candidate_count"] > BULK_FILES:
         # hard: nothing lists these files one by one, so a backup of them could not be promised.
         unproven.append({"check": "D", "hard": True,
-                         "reason": f"bulk local data: {len(inv['candidates'])} ignored files outside the regenerable "
+                         "reason": f"bulk local data: {inv['candidate_count']} ignored files outside the regenerable "
                                    f"list, too many to compare or back up one by one; delete it by hand if you are sure"})
-    for rel in [] if bulk else inv["candidates"]:
-        full = os.path.join(path, rel)
-        if os.path.islink(full):
-            continue
-        if not surviving_copy(full, rel, batch_roots, other_checkouts):
-            unproven.append({"check": "D", "path": rel, "content": _stat_id(full),
-                             "reason": "unique data file: no identical copy in a checkout that stays"})
+    else:
+        unproven += data_unproven
     failed = {u["check"] for u in unproven}
     proofs = []
     if "B" not in failed:
@@ -403,7 +407,7 @@ def check_files(r, path, inv, batch_roots, other_checkouts):
         proofs.append(f"C: {len(untracked)} untracked file(s), each identical to the file in {where}"
                       if untracked else "C: no untracked files")
     if "D" not in failed:
-        proofs.append(f"D: {len(inv['candidates'])} ignored data file(s) have identical copies in a checkout that "
+        proofs.append(f"D: {inv['candidate_count']} ignored data file(s) have identical copies in a checkout that "
                       f"stays; everything else ignored is regenerable ({', '.join(PROOF_NOISE[:3])}, ...)")
     return proofs, unproven
 
@@ -419,7 +423,47 @@ def other_checkouts(repo, entries, batch_roots):
             if os.path.isdir(w["path"]) and not any(inside(norm(w["path"]), b) for b in batch_roots)]
 
 
+def compare_data_files(path, candidates, batch_roots, other_checkouts):
+    """Check D's file comparison: (unproven list, {rel: the checkout whose identical copy proved it})."""
+    unproven, sources = [], {}
+    for rel in candidates:
+        full = os.path.join(path, rel)
+        if os.path.islink(full):
+            continue
+        checkout = surviving_copy(full, rel, batch_roots, other_checkouts)
+        if checkout:
+            sources[rel] = checkout
+        else:
+            unproven.append({"check": "D", "path": rel, "content": _stat_id(full),
+                             "reason": "unique data file: no identical copy in a checkout that stays"})
+    return unproven, sources
+
+
+def data_signature(path, rels, sources):
+    """What lets a cached check D answer be reused without comparing again: size, mtime and mode of each data
+    file, of each folder holding one (a file added beside them changes it), and of the copy that proved it."""
+    checkouts = sorted(set(sources.values()))
+    index = {c: i for i, c in enumerate(checkouts)}
+    where = [index[sources[rel]] if rel in sources else -1 for rel in rels]
+    return {"path": path, "files": list(rels), "where": where, "checkouts": checkouts,
+            "digest": _data_digest(path, rels, where, checkouts)}
+
+
+def _data_digest(path, rels, where, checkouts):
+    dirs = sorted({os.path.dirname(rel) for rel in rels})
+    return pin_digest([[_stat(os.path.join(path, rel)), _stat(os.path.join(checkouts[i], rel)) if i >= 0 else None]
+                       for rel, i in zip(rels, where)] + [_stat(os.path.join(path, d)) for d in dirs])
+
+
+def data_unchanged(signature, checkouts):
+    """A `data_signature` still holds: every proving copy's checkout is among `checkouts` and nothing it lists has
+    changed. None (no comparison was made) always holds."""
+    return signature is None or (set(signature["checkouts"]) <= set(checkouts) and _data_digest(
+        signature["path"], signature["files"], signature["where"], signature["checkouts"]) == signature["digest"])
+
+
 def surviving_copy(full, rel, batch_roots, other_checkouts):
+    """The checkout holding an identical copy of `full` outside the batch, or None."""
     for checkout in other_checkouts:
         copy = os.path.join(checkout, rel)
         if os.path.islink(copy) or not os.path.isfile(copy):
@@ -428,10 +472,10 @@ def surviving_copy(full, rel, batch_roots, other_checkouts):
             continue
         try:
             if os.path.getsize(copy) == os.path.getsize(full) and filecmp.cmp(copy, full, shallow=False):
-                return True
+                return checkout
         except OSError:
             continue
-    return False
+    return None
 
 
 # --- E, F, and the links into the item -------------------------------------------------------------------
@@ -567,22 +611,44 @@ def pin_digest(pin):
     return hashlib.sha256(json.dumps(pin, sort_keys=True).encode()).hexdigest()
 
 
-def prove_content(r, path, batch_roots):
-    """Checks A-D for a worktree with its `.git` link in place: {proofs, unproven, pin}. Slow (hashes and compares
-    files), so the scan caches it; checks E and F are always taken fresh."""
-    wt = r.entry(path)
-    others = other_checkouts(r.path, r.worktrees, batch_roots)
-    proofs, unproven = [], []
-    line, found, rescue = check_commits(r, wt["head"])
-    proofs += [line] if line else []
-    unproven += found
+def commit_inputs(r, tip):
+    """Everything check A reads for `tip`, as a cache fingerprint's parts."""
+    return {"tip": tip, "refs": r.refs, "notes": r.notes, "fetch": r.fetch_error, "integration": r.integration,
+            "prs": [r.prs is None, r.prs_complete, r.prs_error, [p for p in r.prs or [] if p["headRefOid"] == tip]],
+            "rules": PROOF_RULES}
+
+
+def local_state(r, path, batch_roots):
+    """What checks B-D read from the worktree itself: {error, files, data_unproven, pin, signature}. The slow part
+    of a worktree proof (tree walks, file comparisons), and independent of refs, PRs and fetch, so the scan caches it
+    on the worktree's own state and reuses it only while `data_unchanged(signature)` holds."""
     inv, err = inventory(path)
     if inv is None:
-        return {"proofs": proofs, "unproven": unproven + [{"check": "B", "reason": f"git status failed: {err.strip()}"}],
-                "pin": None, "rescue": rescue}
-    file_proofs, found = check_files(r, path, inv, batch_roots, others)
-    return {"proofs": proofs + file_proofs, "unproven": unproven + found, "pin": pin_of(path, inv, wt["head"]),
-            "rescue": rescue}
+        return {"error": err, "files": None, "data_unproven": None, "pin": None, "signature": None}
+    pin = pin_of(path, inv, r.entry(path)["head"])
+    if len(inv["candidates"]) > BULK_FILES:
+        return {"error": None, "files": local_files(inv), "data_unproven": None, "pin": pin, "signature": None}
+    unproven, sources = compare_data_files(path, inv["candidates"], batch_roots,
+                                           other_checkouts(r.path, r.worktrees, batch_roots))
+    return {"error": None, "files": local_files(inv), "data_unproven": unproven, "pin": pin,
+            "signature": data_signature(path, inv["candidates"], sources)}
+
+
+def prove_content(r, path, batch_roots, commits=None, local=None):
+    """Checks A-D for a worktree with its `.git` link in place: {proofs, unproven, pin}. The scan passes in its cached
+    check A (`commits`, a `check_commits` result) and `local_state`; left None, each is computed here. Checks E and F
+    are always taken fresh by `prove_worktree`."""
+    wt = r.entry(path)
+    proofs, unproven = [], []
+    line, found, rescue = commits or check_commits(r, wt["head"])
+    proofs += [line] if line else []
+    unproven += found
+    local = local or local_state(r, path, batch_roots)
+    if local["files"] is None:
+        return {"proofs": proofs, "unproven": unproven + [
+            {"check": "B", "reason": f"git status failed: {local['error'].strip()}"}], "pin": None, "rescue": rescue}
+    file_proofs, found = check_files(r, path, local["files"], local["data_unproven"])
+    return {"proofs": proofs + file_proofs, "unproven": unproven + found, "pin": local["pin"], "rescue": rescue}
 
 
 def prove_worktree(r, env, path, batch_roots, content=None):

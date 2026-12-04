@@ -65,7 +65,7 @@ def config(facts_list, tmp, **extra):
         if not facts["gh"].exists():
             write_gh(facts)
     script = 'cat "../$(basename "$PWD")-gh.json"'
-    cfg = {"repos": [str(f["repo"]) for f in facts_list], "gh_command": ["sh", "-c", script, "gh"], **extra}
+    cfg = {"repos": [str(f["repo"]) for f in facts_list], "gh_command": ["sh", "-c", script, "gh"], "summary_command": ["false"], **extra}
     path = Path(tmp) / "config.json"
     path.write_text(json.dumps(cfg))
     return path

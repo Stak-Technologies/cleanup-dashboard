@@ -112,6 +112,7 @@ test('opening the pane starts a background scan per enabled category and returns
 test('a scan in flight shows its progress; a failed one its error', async ($, on) => {
   const files = scanFiles({ worktrees: ITEMS.worktrees })
   delete files['/home/u/.cache/cleanup-dashboard/worktrees.done']
+  delete files['/home/u/.cache/cleanup-dashboard/worktrees.json']
   files['/home/u/.cache/cleanup-dashboard/worktrees.progress.json'] = JSON.stringify({ n: 4, m: 9, updated_at: 1, started_at: 1, deadline_at: 9e12, pid: 1 })
   files['/home/u/.cache/cleanup-dashboard/plans.done'] = JSON.stringify({ exit: 1, tail: 'ConfigError: unknown key in config: x', finished_at: 1 })
   files['/home/u/.cache/cleanup-dashboard/plans.progress.json'] = JSON.stringify({ n: 0, m: 0, updated_at: 1, started_at: 1, deadline_at: 9e12, pid: 1 })
@@ -127,5 +128,19 @@ test('a scan in flight shows its progress; a failed one its error', async ($, on
   expect(await ui.find({ type: 'Text', text: /failed: ConfigError/ })).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /^The scan did not finish/ }))?.props.color).toBe('error')
   expect(await ui.find({ type: 'Button', key: 'refresh' } as any)).toBeDefined()
+  await ui.unmount()
+})
+
+test('a rescan keeps the last results on screen and says how old they are', async ($, on) => {
+  const files = scanFiles({ worktrees: ITEMS.worktrees })
+  delete files['/home/u/.cache/cleanup-dashboard/worktrees.done']
+  files['/home/u/.cache/cleanup-dashboard/worktrees.progress.json'] = JSON.stringify({ n: 4, m: 9, updated_at: 1, started_at: 1, deadline_at: 9e12, pid: 1 })
+  host(on, files)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'cleanup', args: '' } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as any)
+  expect(await ui.find({ type: 'Text', text: /^Showing the scan from .+ ago · rescanning 4\/9/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'toggle-worktrees:app-merged' } as any)).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Scanning… items appear when it finishes.' } as any)).toBeUndefined()
   await ui.unmount()
 })

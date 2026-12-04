@@ -119,7 +119,7 @@ async function poll($: Engine) {
       const { state, seen } = scanState({ done, progress, logSize: log ? log.size : null }, before.seen[category], now)
       next.states[category] = state
       next.seen[category] = seen
-      const text = done ? await readText($, `${base}.json`) : null
+      const text = await readText($, `${base}.json`)
       if (done && text === null) next.notes[category] = `could not read ${base}.json (missing, or over the 4 MiB a read allows)`
       if (text !== null) {
         const doc = rowsFromDoc(text)

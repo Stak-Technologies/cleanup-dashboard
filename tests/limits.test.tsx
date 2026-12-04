@@ -54,7 +54,7 @@ function heavyWorktree(i: number) {
     ...Array.from({ length: 10 }, (_, n) => ({ check: 'A', reason: `unexpected note ${n} ${long}` })),
   ]
   const proof = { verdict: 'flag', proofs: ['B: no uncommitted changes to tracked files', 'C: no untracked files'], unproven, unproven_count: 17_000, file_count: 16_000, commit_count: 900, digest: 'd' }
-  return { ...row('worktrees', `wt-${i}-${'n'.repeat(60)}`, 'flag', 1024 * i, `Not on trunk: 900 commits ahead of trunk; pushed; PR #${i} merged into feature/${long}`), branch: `feature/${long}`, path: `/Users/me/${long}/${i}`, facts: { proof } }
+  return { ...row('worktrees', `wt-${i}-${'n'.repeat(60)}`, 'flag', 1024 * i, `Not on trunk: 900 commits ahead of trunk; pushed; PR #${i} merged into feature/${long}`), branch: `feature/${long}`, path: `/home/me/${long}/${i}`, facts: { proof } }
 }
 
 test('the drawn tree of a huge tab serializes under the 100,000 characters the engine allows, collapsed or with every row open', async () => {

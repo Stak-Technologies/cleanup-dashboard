@@ -20,3 +20,10 @@ test('integration branches are set per repo', async () => {
   expect(list.map(r => r.integrationBranches)).toEqual([['staging', 'main'], ['develop', 'release']])
   expect(setIntegration(list, '/b', ' ')[1]!.integrationBranches).toEqual(['staging', 'main'])
 })
+
+test('a path typed with ~ is saved expanded, so it matches the repo found by the scan', async () => {
+  const list = addRepo([], '/home/me/code/app')
+  expect(addRepo(list, '~/code/app/', '/home/me').map(r => r.path)).toEqual(['/home/me/code/app'])
+  expect(addRepo([], '~', '/home/me').map(r => r.path)).toEqual(['/home/me'])
+  expect(addRepo([], '~other/x', '/home/me').map(r => r.path)).toEqual(['~other/x'])
+})

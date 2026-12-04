@@ -72,6 +72,8 @@ function keptFacts(facts: Record<string, unknown> | undefined): Record<string, u
   if (Array.isArray(facts?.largest)) kept.largest = facts.largest
   if (facts?.gate) kept.gate = facts.gate
   if (typeof facts?.cmd === 'string') kept.cmd = facts.cmd
+  if (typeof facts?.last_commit === 'string') kept.last_commit = facts.last_commit
+  if (typeof facts?.work_summary === 'string') kept.work_summary = facts.work_summary
   if (typeof facts?.cwd === 'string') kept.cwd = facts.cwd
   return kept
 }

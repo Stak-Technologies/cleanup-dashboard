@@ -15,7 +15,7 @@ GH_RECORDED = Path(__file__).parent / "fixtures/gh-pr-list.json"
 def write_config(tmp, facts, **extra):
     """Config for the fixture repo; gh output comes from a recorded file (mock-justification: GitHub API, not our code)."""
     gh = fixtures.gh_fixture(facts, Path(tmp) / "gh.json")
-    cfg = {"repos": [str(facts["repo"])], "gh_command": ["sh", "-c", f"cat '{gh}'", "gh"], **extra}
+    cfg = {"repos": [str(facts["repo"])], "gh_command": ["sh", "-c", f"cat '{gh}'", "gh"], "summary_command": ["false"], **extra}
     path = Path(tmp) / "config.json"
     path.write_text(json.dumps(cfg))
     return path

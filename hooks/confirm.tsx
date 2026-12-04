@@ -362,7 +362,7 @@ export function whatItDoes(category: Category, verdict: Verdict, isBlocked = fal
   return `${REMOVES[category]} ${RECHECKS[category]}`.trim()
 }
 
-/** The confirm button's words: a verb and what it acts on ("Delete 887 branch names", "End stak-dev-3000"). */
+/** The confirm button's words: a verb and what it acts on ("Delete 887 branch names", "End acme-dev-3000"). */
 export function actionLabel(pending: Pending): string {
   const [first] = pending.items
   if (!first) return 'Delete'

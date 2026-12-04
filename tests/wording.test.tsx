@@ -17,13 +17,13 @@ const EVIDENCE: [string, string][] = [
   ['local-only, never pushed', 'never pushed: it exists only on this computer'],
   ['pushed', 'a copy is on the remote'],
   ['stale remote ref: origin no longer has this branch (git fetch --prune drops the ref)', 'the remote no longer has this branch; only a stale local record is left'],
-  ['checked out in /Users/me/STAK/app/code/stak-app-ach-payments', 'in use: checked out in stak-app-ach-payments'],
+  ['checked out in /home/me/ACME/app/code/acme-app-ach-payments', 'in use: checked out in acme-app-ach-payments'],
   ['open PR #1933 (spanish-translation/main)', 'has an open pull request (#1933)'],
   ['open PR #1704', 'has an open pull request (#1704)'],
   ['touched 3d ago', 'worked on 3 days ago'],
   ['1 uncommitted', '1 unsaved edits'],
   ['2 unique ignored files', '2 files exist only here'],
-  ['worktree still exists: /Users/me/Projects/pepper/code/pepper-intake-images', 'its worktree still exists (pepper-intake-images)'],
+  ['worktree still exists: /home/me/Projects/pepper/code/pepper-intake-images', 'its worktree still exists (pepper-intake-images)'],
   ['tmux lane still running: lane-p3', 'its tmux session lane-p3 is still running'],
   ['open pull requests could not be checked', 'could not check for open pull requests'],
   ['no worktree, live lane or open PR remains', 'nothing is using it'],
@@ -85,7 +85,7 @@ const UNPROVEN: [Record<string, unknown>, string][] = [
   [{ check: 'F', reason: 'git cannot read this worktree' }, 'Git cannot read this folder'],
   [{ check: 'D', hard: true, reason: 'bulk local data: 20001 ignored files outside the regenerable list, too many to compare or back up one by one; delete it by hand if you are sure' },
     '20,001 local data files exist only here: too many to back up'],
-  [{ check: 'D', path: '/Users/me/code/other/link', reason: 'another checkout has a symlink into this one' }, 'Another worktree links into this folder: /Users/me/code/other/link'],
+  [{ check: 'D', path: '/home/me/code/other/link', reason: 'another checkout has a symlink into this one' }, 'Another worktree links into this folder: /home/me/code/other/link'],
   [{ check: 'A', reason: 'merged PRs could not be checked (gh: not logged in)' }, 'Could not check pull requests: gh: not logged in'],
   [{ check: 'A', reason: 'the PR list hit its 4000-row limit, so merged PRs could not be checked' }, 'Too many pull requests to check them all'],
   [{ check: 'A', reason: 'tip 888d8d2f is not on origin/staging' }, 'Its latest commit is not on staging'],
@@ -105,7 +105,7 @@ const commit = (n: number) => ({ check: 'A', sha: `${n}`.padStart(40, 'c'), subj
 const SAFE_PROOFS = PROOFS.slice(0, 1).concat(PROOFS.slice(3, 4), PROOFS.slice(5, 6), PROOFS.slice(7, 8), PROOFS.slice(9, 10), PROOFS.slice(11, 12)).map(([line]) => line)
 const flagProof = (unproven: unknown[], extra: Record<string, unknown> = {}) => ({ verdict: 'flag', proofs: SAFE_PROOFS.slice(1), unproven, unproven_count: unproven.length, ...extra })
 const scanRow = (category: string, verdict: string, evidence: string, facts: Record<string, unknown> = {}) =>
-  ({ id: `${category}:x`, category, repo: '/Users/me/code/stak-app', name: 'x', path: '/Users/me/code/x', branch: 'b', head: 'h', size_kb: 1, mtime: 1, verdict, evidence, facts }) as any
+  ({ id: `${category}:x`, category, repo: '/home/me/code/acme-app', name: 'x', path: '/home/me/code/x', branch: 'b', head: 'h', size_kb: 1, mtime: 1, verdict, evidence, facts }) as any
 
 test('line 2 of each sample row reads as the spec says', async () => {
   const cases: [any, string][] = [
@@ -122,7 +122,7 @@ test('line 2 of each sample row reads as the spec says', async () => {
       { check: 'E', reason: 'in use: tmux pane %3 has its working folder inside' }], { commit_count: 2, file_count: 1 }) }),
       'in use: tmux pane %3 is working inside it, 2 commits not on staging +1 more reason'],
     [scanRow('worktrees', 'keep', 'Not on trunk: 4 commits ahead of trunk; local-only, never pushed; touched 3d ago.', { proof: flagProof([commit(1)]) }), 'worked on 3 days ago'],
-    [scanRow('local_branches', 'keep', 'checked out in /Users/me/STAK/app/code/stak-app-ach-payments'), 'in use: checked out in stak-app-ach-payments'],
+    [scanRow('local_branches', 'keep', 'checked out in /home/me/ACME/app/code/acme-app-ach-payments'), 'in use: checked out in acme-app-ach-payments'],
     [scanRow('remote_branches', 'flag', '103 commits not on origin/staging; PR #1929 merged into ach-payments/main (not an integration branch)'),
       '103 commits not on staging, pull request #1929 merged it into ach-payments/main, not into staging or main'],
     [scanRow('remote_branches', 'keep', '4 commits not on origin/staging; open PR #1704'), 'has an open pull request (#1704)'],
@@ -166,7 +166,7 @@ test('long subjects are clipped in code, a capped list with no files says so, an
 test('a flagged worktree knows its evidence; a plan reads its gate; other rows take the evidence glyph by verdict', async () => {
   const row = scanRow('worktrees', 'flag', 'Not on trunk: 117 commits ahead of trunk; pushed; PR #1929 merged into ach-payments/main.', { proof: flagProof([commit(1)]) })
   expect(goodToKnow(row)).toEqual(['A copy is on the remote', 'Pull request #1929 merged it into ach-payments/main, not into staging or main'])
-  const plan = scanRow('plans', 'keep', 'x', { gate: { allowed: false, blockers: ['worktree still exists: /Users/me/w', 'tmux lane still running: p3', 'open PR #5 (p/main)', 'something new'], hints: ['status (free text): EXECUTING'] } })
+  const plan = scanRow('plans', 'keep', 'x', { gate: { allowed: false, blockers: ['worktree still exists: /home/me/w', 'tmux lane still running: p3', 'open PR #5 (p/main)', 'something new'], hints: ['status (free text): EXECUTING'] } })
   expect(checklist(plan)).toEqual([
     { glyph: '✗', text: 'Its worktree still exists: ~/w' },
     { glyph: '✗', text: 'Its tmux session p3 is still running' },

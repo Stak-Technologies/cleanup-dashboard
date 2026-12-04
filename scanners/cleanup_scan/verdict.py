@@ -68,6 +68,22 @@ def describe(w):
     return "No commits of its own; merge-only history."
 
 
+RECENT_DAYS = 7
+
+
+def age_days(w, today):
+    try:
+        return (today - datetime.date.fromisoformat(w.get("mtime") or "1970-01-01")).days
+    except ValueError:
+        return 999
+
+
+def age_bucket(w, today):
+    """All `classify` reads of the age: the exact days while recent (its evidence quotes them), else only "older"."""
+    age = age_days(w, today)
+    return age if age <= RECENT_DAYS else "older"
+
+
 def classify(w, repo, trunk, today, noise=NOISE, inspected=None):
     """(verdict, evidence html). `inspected` reuses a cached `inspect` result for the same tree."""
     path = w["path"]
@@ -101,11 +117,8 @@ def classify(w, repo, trunk, today, noise=NOISE, inspected=None):
         bits.append(f"{len(dirty)} uncommitted")
     if extra:
         bits.append(f"{len(extra)} unique ignored files")
-    try:
-        age = (today - datetime.date.fromisoformat(w.get("mtime") or "1970-01-01")).days
-    except ValueError:
-        age = 999
-    verdict = "keep" if op or age <= 7 else "flag"
+    age = age_days(w, today)
+    verdict = "keep" if op or age <= RECENT_DAYS else "flag"
     return verdict, "Not on trunk: " + "; ".join(bits) + (f"; touched {age}d ago." if verdict == "keep" and not op else ".")
 
 

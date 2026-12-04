@@ -32,3 +32,40 @@ def test_prune_gate_never_relaxed_cold_or_warm(tmp_path, repo_rw):
     for name in never:
         assert cold[name] != "prune" and warm[name] != "prune", name
     assert cold == warm
+
+
+def test_cached_legacy_verdict_still_follows_the_worktree_age(tmp_path, monkeypatch):
+    """The legacy verdict is cached by age, not by date; moving the clock must still move keep -> flag.
+    mock-justification: the clock, so the test does not wait a week."""
+    import datetime
+
+    import proof_fixtures as pf
+    from fixtures import commit
+
+    f = pf.base_repo(tmp_path / "r")
+    p = pf.worktree(f, "x")
+    commit(p, "x.txt", "x\n", "local work")
+    config, out = pf.config([f], tmp_path), tmp_path / "out"
+    real_today = datetime.date.today()
+
+    def scan_on(day):
+        class Day(datetime.date):
+            @classmethod
+            def today(cls):
+                return cls(day.year, day.month, day.day)
+        monkeypatch.setattr(datetime, "date", Day)
+        try:
+            assert jobs.run_scan("worktrees", config, out) == 0
+        finally:
+            monkeypatch.undo()
+        doc = json.loads((out / "worktrees.json").read_text())
+        [row] = doc["items"]
+        return row["verdict"], row["evidence"], doc["stats"]
+
+    assert scan_on(real_today)[0] == "keep"
+    verdict, evidence, stats = scan_on(real_today + datetime.timedelta(days=3))
+    assert verdict == "keep" and evidence.endswith("touched 3d ago.")
+    assert stats["reused"] == stats["total"] == 1
+    verdict, evidence, stats = scan_on(real_today + datetime.timedelta(days=30))
+    assert verdict == "flag"
+    assert stats["reused"] == stats["total"] == 1
