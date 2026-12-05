@@ -30,3 +30,10 @@ def repo_ro(tmp_path_factory):
 @pytest.fixture
 def repo_rw(tmp_path):
     return fixtures.build_repo(tmp_path / "rw")
+
+
+@pytest.fixture(autouse=True)
+def never_call_the_real_summarizer(monkeypatch):
+    """A test config that does not name `summary_command` must not reach the real `claude`."""
+    from cleanup_scan import config
+    monkeypatch.setitem(config.DEFAULTS, "summary_command", ["false"])

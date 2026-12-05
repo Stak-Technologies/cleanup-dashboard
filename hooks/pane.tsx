@@ -73,7 +73,7 @@ const lastCommitText = (row: ScanRow) => (typeof row.facts.last_commit === 'stri
 
 const workText = (row: ScanRow) => {
   const { work_summary: summary } = row.facts
-  return typeof summary === 'string' && summary ? summary : `A worktree of ${repoName(row)}. Last commit: ${lastCommitText(row)}.`
+  return typeof summary === 'string' && summary ? `${summary} (AI summary)` : `A worktree of ${repoName(row)}. Last commit: ${lastCommitText(row)}.`
 }
 
 function whatItIs(row: ScanRow, ago: string): [string, string] {

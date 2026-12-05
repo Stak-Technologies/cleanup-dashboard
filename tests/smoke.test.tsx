@@ -275,7 +275,7 @@ const noBranch = { ...row('worktrees', 'ev498', 'prune', 10, 'clean', REPO), bra
 test('an opened worktree leads with the sentence about its work', async ($, on) => {
   const { ui } = await open($, on, { worktrees: [{ ...noBranch, facts: { ...proof('prune'), work_summary: 'Fixing a failed CI check before the merge to main.' } }] })
   await ui.press({ key: 'toggle-worktrees:ev498' } as any)
-  expect(await texts(ui)).toContain('Fixing a failed CI check before the merge to main.')
+  expect(await texts(ui)).toContain('Fixing a failed CI check before the merge to main. (AI summary)')
   await ui.unmount()
 })
 

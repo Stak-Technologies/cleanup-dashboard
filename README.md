@@ -7,7 +7,7 @@ refresh with nothing changed takes seconds.
 
 The worktree scan also writes one sentence about the work in each worktree: it sends the worktree's name,
 branch, PR title and recent commit subjects to Claude Haiku through your own `claude` login. That uses model
-tokens, once per new or changed worktree. To turn it off, set `summary_command` to `["false"]`.
+tokens, once per new or changed worktree. The model is run with no tools, no MCP servers and no saved session. To turn it off, set `summary_command` to `["false"]`.
 
 ## Install
 

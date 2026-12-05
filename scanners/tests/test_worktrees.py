@@ -85,7 +85,7 @@ def test_a_worktree_row_carries_a_one_sentence_summary_written_from_its_branch_a
     assert jobs.run_scan("worktrees", config, out) == 0
     rows = {i["name"]: i for i in json.loads((out / "worktrees.json").read_text())["items"]}
     assert rows["app-ahead-local"]["facts"]["work_summary"].startswith("Work on ")
-    cached = json.loads((out / "summaries.json").read_text())
+    cached = json.loads((out / "summaries.json").read_text())["sentences"]
     assert len(cached) >= len(rows) - 2
 
 
@@ -94,3 +94,36 @@ def test_a_failing_summarizer_leaves_the_sentence_empty_not_the_scan_broken(tmp_
     assert jobs.run_scan("worktrees", config, out) == 0
     rows = json.loads((out / "worktrees.json").read_text())["items"]
     assert rows and all(r["facts"]["work_summary"] is None for r in rows)
+
+
+def test_the_summarizer_runs_with_no_tools_no_session_and_an_empty_folder_and_nothing_else_is_asked(tmp_path, repo_ro):
+    log = tmp_path / "argv.json"
+    script = tmp_path / "record.py"
+    script.write_text(
+        "import json, os, sys\n"
+        f"open({str(log)!r}, 'w').write(json.dumps({{'argv': sys.argv[1:], 'cwd': os.getcwd(), 'files': os.listdir('.')}}))\n"
+        "print('{}')\n")
+    config, out = write_config(tmp_path, repo_ro, summary_command=[sys.executable, str(script)]), tmp_path / "out"
+    assert jobs.run_scan("worktrees", config, out) == 0
+    seen = json.loads(log.read_text())
+    assert seen["argv"][-7:] == ["--tools", "", "--strict-mcp-config", "--no-session-persistence",
+                                 "--disable-slash-commands", "--setting-sources", ""]
+    assert seen["files"] == [] and not seen["cwd"].startswith(str(repo_ro["root"]))
+
+
+def test_an_empty_summary_command_turns_summaries_off_and_the_scan_still_succeeds(tmp_path, repo_ro):
+    config, out = write_config(tmp_path, repo_ro, summary_command=[]), tmp_path / "out"
+    assert jobs.run_scan("worktrees", config, out) == 0
+    assert all(r["facts"]["work_summary"] is None for r in json.loads((out / "worktrees.json").read_text())["items"])
+    assert not (out / "summaries.json").exists()
+
+
+def test_a_failed_summary_batch_is_not_retried_straight_away(tmp_path, repo_ro):
+    calls = tmp_path / "calls"
+    script = tmp_path / "fail.py"
+    script.write_text(f"open({str(calls)!r}, 'a').write('x')\nraise SystemExit(1)\n")
+    config, out = write_config(tmp_path, repo_ro, summary_command=[sys.executable, str(script)]), tmp_path / "out"
+    assert jobs.run_scan("worktrees", config, out) == 0
+    first = len(calls.read_text())
+    assert jobs.run_scan("worktrees", config, out) == 0
+    assert len(calls.read_text()) == first

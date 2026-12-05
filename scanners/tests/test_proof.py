@@ -748,3 +748,40 @@ def test_safe02_a_changed_copy_elsewhere_invalidates_the_cached_data_comparison(
     shown = rows[str(p)]["facts"]["proof"]
     assert shown["verdict"] == "flag"
     assert {(u["check"], u.get("path")) for u in shown["unproven"]} == {("D", "data/deep/notes.db")}
+
+
+def scan_by_name(config, out):
+    assert jobs.run_scan("worktrees", config, out) == 0
+    return {r["name"]: r for r in json.loads((out / "worktrees.json").read_text())["items"]}
+
+
+@pytest.mark.parametrize("change", ["edit_tracked", "add_untracked", "add_ignored_data", "nested_repo", "delete_untracked"])
+def test_a_warm_scan_sees_a_change_made_in_a_subfolder_after_the_first_scan(tmp_path, change):
+    """The warm scan must give the answer a cold scan gives: a subfolder edit never leaves a stale prune."""
+    f = pf.base_repo(tmp_path / "r")
+    path = pf.worktree(f, "sub")
+    (path / "src").mkdir()
+    (path / "src/a.txt").write_text("a\n")
+    git(path, "add", "src/a.txt")
+    git(path, "commit", "-q", "-m", "add a")
+    git(path, "push", "-q", "origin", "HEAD:staging")
+    git(f["repo"], "fetch", "-q", "origin")
+    (path / "src/gone.txt").write_text("gone\n")
+    config, warm_out = pf.config([f], tmp_path), tmp_path / "warm"
+    scan_by_name(config, warm_out)
+    if change == "edit_tracked":
+        (path / "src/a.txt").write_text("changed\n")
+    elif change == "add_untracked":
+        (path / "src/new.txt").write_text("new\n")
+    elif change == "add_ignored_data":
+        (path / ".gitignore").write_text("*.db\n")
+        (path / "src/x.db").write_text("data\n")
+    elif change == "nested_repo":
+        (path / "src/inner").mkdir()
+        git(path / "src/inner", "init", "-q")
+    else:
+        (path / "src/gone.txt").unlink()
+    warm = scan_by_name(config, warm_out)["app-sub"]
+    cold = scan_by_name(config, tmp_path / "cold")["app-sub"]
+    assert warm["facts"]["proof"]["verdict"] == cold["facts"]["proof"]["verdict"]
+    assert warm["facts"]["proof"]["unproven"] == cold["facts"]["proof"]["unproven"]

@@ -7,7 +7,8 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+import threading
+from datetime import datetime
 from pathlib import Path
 
 # Auto-generated / bot-owned files that show up as "dirty" but aren't real
@@ -124,7 +125,7 @@ def local_only_data(path):
 def mtime_str(path):
     try:
         ts = Path(path).stat().st_mtime
-        return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
     except OSError:
         return None
 
@@ -420,17 +421,16 @@ def scan_category(config, out_dir, progress):
             pr = w["merged_pr"] or w["open_pr"] or {}
             subjects = [line.split(" ", 1)[1] if " " in line else line for line in w["recent_log"]]
             evidences.append(summary.evidence_for(w["name"], w["branch"], pr.get("title"), subjects))
+    cached.save()
     sentences = summary.summarize(config["summary_command"], out_dir, evidences)
     for item, evidence in zip(items, evidences):
         item["facts"]["work_summary"] = sentences.get(summary.key_of(evidence))
-    cached.save()
     return {"repos": repos_out, "items": items, "stats": cached.stats()}
 
 
 def _proof_contents(cached, prover, records, wanted, progress):
     """`proof.prove_content` per record (None where the folder or its `.git` link is gone). Check A is cached on the
-    tip, the integration refs and the PRs; `proof.local_state` on the worktree's own state, checked before reuse;
-    checks B and C are rebuilt from it each scan."""
+    tip, the integration refs and the PRs; `proof.local_state` takes the worktree's inventory fresh each scan and reuses only check D's file comparison."""
     from concurrent.futures import ThreadPoolExecutor
 
     from . import proof
@@ -443,14 +443,31 @@ def _proof_contents(cached, prover, records, wanted, progress):
          lambda i=i: list(proof.check_commits(prover, entries[i]["head"]))) for i in live], count=False)))
     progress.step(len(records) - len(live))
     checkouts = proof.other_checkouts(prover.path, prover.worktrees, [])
-    local = dict(zip(live, cached.get_many([
-        (wanted[i][0] + "\0local", fingerprint(item=wanted[i][1], rules=proof.PROOF_RULES),
-         lambda i=i: proof.local_state(prover, records[i]["path"], [proof.norm(records[i]["path"])])) for i in live],
-        count=False, on_done=progress.step, valid=lambda data: proof.data_unchanged(data["signature"], checkouts))))
+    step_lock = threading.Lock()
+
+    def local_of(i):
+        key = wanted[i][0] + "\0data"
+        state = proof.local_state(prover, records[i]["path"], [proof.norm(records[i]["path"])], cached.peek(key))
+        with step_lock:
+            progress.step()
+        return state
+
     with ThreadPoolExecutor(max_workers=8) as pool:
-        return list(pool.map(lambda i: proof.prove_content(
-            prover, records[i]["path"], [proof.norm(records[i]["path"])], commits=commits[i], local=local[i])
-            if i in local else None, range(len(records))))
+        local = dict(zip(live, pool.map(local_of, live)))
+    for i, state in local.items():
+        if state["data"] is not None:
+            cached.put(wanted[i][0] + "\0data", state["data"])
+    def content_of(i):
+        if i not in local:
+            return None
+        try:
+            return proof.prove_content(prover, records[i]["path"], [proof.norm(records[i]["path"])],
+                                       commits=commits[i], local=local[i])
+        except OSError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(content_of, range(len(records))))
 
 
 SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", "Library"}

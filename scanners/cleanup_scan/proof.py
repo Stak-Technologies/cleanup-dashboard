@@ -386,7 +386,7 @@ def check_files(r, path, inv, data_unproven):
                              "reason": f"{what} {side} not the same as {where}"})
     for rel in untracked:
         full = os.path.join(path, rel)
-        if os.path.islink(full):
+        if os.path.islink(full) or not os.path.lexists(full):
             continue
         if not r.in_integration(rel, _mode(full), hashes.get(rel) or "?"):
             unproven.append({"check": "C", "path": rel, "content": hashes.get(rel),
@@ -618,20 +618,26 @@ def commit_inputs(r, tip):
             "rules": PROOF_RULES}
 
 
-def local_state(r, path, batch_roots):
-    """What checks B-D read from the worktree itself: {error, files, data_unproven, pin, signature}. The slow part
-    of a worktree proof (tree walks, file comparisons), and independent of refs, PRs and fetch, so the scan caches it
-    on the worktree's own state and reuses it only while `data_unchanged(signature)` holds."""
+def local_state(r, path, batch_roots, prior=None):
+    """What checks B-D read from the worktree itself: {error, files, data_unproven, pin, signature, data}. The
+    inventory is always taken fresh (a cheap git read), so the changed, untracked, nested and ignored lists are never
+    stale. Only check D's slow file comparison is reused, from `prior` (an earlier result's `data`) while the same data
+    files still have the same size, mtime and copies; `data` is what to keep for the next scan."""
     inv, err = inventory(path)
     if inv is None:
-        return {"error": err, "files": None, "data_unproven": None, "pin": None, "signature": None}
+        return {"error": err, "files": None, "data_unproven": None, "pin": None, "signature": None, "data": None}
     pin = pin_of(path, inv, r.entry(path)["head"])
     if len(inv["candidates"]) > BULK_FILES:
-        return {"error": None, "files": local_files(inv), "data_unproven": None, "pin": pin, "signature": None}
-    unproven, sources = compare_data_files(path, inv["candidates"], batch_roots,
-                                           other_checkouts(r.path, r.worktrees, batch_roots))
-    return {"error": None, "files": local_files(inv), "data_unproven": unproven, "pin": pin,
-            "signature": data_signature(path, inv["candidates"], sources)}
+        return {"error": None, "files": local_files(inv), "data_unproven": None, "pin": pin, "signature": None, "data": None}
+    checkouts = other_checkouts(r.path, r.worktrees, batch_roots)
+    if prior and prior.get("rules") == PROOF_RULES and prior["signature"] is not None and prior["files"] == inv["candidates"] \
+            and data_unchanged(prior["signature"], checkouts):
+        unproven, signature = prior["unproven"], prior["signature"]
+    else:
+        unproven, sources = compare_data_files(path, inv["candidates"], batch_roots, checkouts)
+        signature = data_signature(path, inv["candidates"], sources)
+    return {"error": None, "files": local_files(inv), "data_unproven": unproven, "pin": pin, "signature": signature,
+            "data": {"rules": PROOF_RULES, "files": list(inv["candidates"]), "unproven": unproven, "signature": signature}}
 
 
 def prove_content(r, path, batch_roots, commits=None, local=None):

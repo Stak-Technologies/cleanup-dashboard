@@ -87,6 +87,15 @@ class Cached:
             self.new[key] = {"fp": fp, "data": data}
         return results
 
+    def peek(self, key):
+        """The data this key held at the last save, whatever its fingerprint; None when there is none."""
+        entry = self.old.get(key)
+        return entry["data"] if isinstance(entry, dict) and "data" in entry else None
+
+    def put(self, key, data):
+        """Keep `data` under `key` for the next run; `peek` reads it back without a fingerprint."""
+        self.new[key] = {"fp": "", "data": data}
+
     def save(self):
         save(self.path, self.new)
 
