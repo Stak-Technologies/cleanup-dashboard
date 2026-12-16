@@ -32,3 +32,78 @@ def test_prune_gate_never_relaxed_cold_or_warm(tmp_path, repo_rw):
     for name in never:
         assert cold[name] != "prune" and warm[name] != "prune", name
     assert cold == warm
+
+
+def _git(cwd, *args):
+    import subprocess
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _repo(tmp_path):
+    repo = tmp_path / "canon"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "staging")
+    _git(repo, "config", "user.email", "t@t")
+    _git(repo, "config", "user.name", "t")
+    (repo / "a.txt").write_text("a\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "init")
+    return repo
+
+
+def test_env_file_with_a_key_only_here_is_unique_data(tmp_path):
+    from cleanup_scan.verdict import inspect
+    repo = _repo(tmp_path)
+    (repo / ".gitignore").write_text(".env*\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "ignore env")
+    (repo / ".env").write_text("SHARED=1\n")
+    wt = tmp_path / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "f/x", str(wt))
+    (wt / ".env.local").write_text("SHARED=1\nSLACK_URL=secret\n")
+    dirty, extra = inspect(str(wt), str(repo))
+    assert dirty == [] and len(extra) == 1 and "SLACK_URL" in extra[0] and "SHARED" not in extra[0]
+    (wt / ".env.local").write_text("SHARED=1\n")
+    assert inspect(str(wt), str(repo)) == ([], [])
+
+
+def test_merge_only_history_counts_as_merged(tmp_path):
+    from cleanup_scan.verdict import merge_is_noop
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "f/merge")
+    (repo / "b.txt").write_text("b\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "b")
+    _git(repo, "checkout", "-q", "staging")
+    _git(repo, "merge", "-q", "--squash", "f/merge")
+    _git(repo, "commit", "-qm", "squash")
+    assert merge_is_noop(str(repo), "staging", "f/merge")
+    _git(repo, "checkout", "-q", "f/merge")
+    (repo / "c.txt").write_text("c\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "c")
+    assert not merge_is_noop(str(repo), "staging", "f/merge")
+
+
+def test_symlinks_into_finds_nested_links_and_ignores_others(tmp_path):
+    from cleanup_scan.verdict import symlinks_into
+    target = tmp_path / "target"
+    (target / "node_modules").mkdir(parents=True)
+    other = tmp_path / "other" / "svc" / "engine"
+    other.mkdir(parents=True)
+    (other / "node_modules").symlink_to(target / "node_modules")
+    (tmp_path / "other" / "plain").mkdir()
+    assert symlinks_into(str(target), [str(tmp_path / "other")]) == [str(other / "node_modules")]
+    assert symlinks_into(str(target), [str(target)]) == []
+
+
+def test_live_process_in_matches_the_working_directory(tmp_path):
+    import subprocess
+    from cleanup_scan import verdict
+    p = subprocess.Popen(["sleep", "30"], cwd=tmp_path)
+    try:
+        verdict._CWDS = None
+        assert verdict.live_process_in(str(tmp_path.resolve())) or verdict.live_process_in(str(tmp_path))
+    finally:
+        p.kill()
+        verdict._CWDS = None
