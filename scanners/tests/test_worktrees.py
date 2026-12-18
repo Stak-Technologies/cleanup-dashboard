@@ -26,7 +26,8 @@ def test_worktree_rows_carry_the_legacy_verdicts(tmp_path, repo_ro):
     assert jobs.run_scan("worktrees", config, out) == 0
     rows = {i["name"]: i for i in json.loads((out / "worktrees.json").read_text())["items"]}
     assert {n for n, r in rows.items() if r["verdict"] == "prune"} == {
-        "app-merged", "app-noise-only", "app-linker", "app-husk", "app-detached-pushed"}
+        "app-merged", "app-noise-only", "app-linker", "app-husk", "app-detached-pushed",
+        "app-squashed", "app-merge-commit-ahead"}
     assert rows["app-unique-ignored"]["facts"]["unique_ignored"] == ["data/gold.json"]
     assert rows["app-ahead-local"]["facts"]["open_pr"]["number"] == 9
 

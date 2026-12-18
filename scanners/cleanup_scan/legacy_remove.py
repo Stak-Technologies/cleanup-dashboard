@@ -5,6 +5,8 @@ unchanged. Re-checks each worktree live right before removing. The pane never ca
 """
 import json, os, re, subprocess, shutil
 
+from . import verdict
+
 
 def sh(cmd, cwd=None):
     r = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True)
@@ -23,20 +25,21 @@ def read_rows(report, home):
 
 
 def inbound_links(path, trunks):
-    """Top-level symlinks in any other worktree of any scanned repo that point (one hop) into path."""
+    """Symlinks (any depth up to 4, one hop) in any checkout of any scanned repo, or in ~/dev-plans, that point into path."""
     hits = []
     for repo in trunks:
-        _, wl = sh("git worktree list --porcelain", repo)
-        for root in [l[9:] for l in wl.splitlines() if l.startswith("worktree ")]:
-            if root == path or not os.path.isdir(root):
-                continue
-            for e in os.scandir(root):
-                for cand in [e.path] + ([os.path.join(e.path, x) for x in (".venv",)] if e.is_dir(follow_symlinks=False) else []):
-                    if os.path.islink(cand):
-                        t = os.path.normpath(os.path.join(os.path.dirname(cand), os.readlink(cand)))
-                        if t == path or t.startswith(path + "/"):
-                            hits.append(cand)
-    return hits
+        hits += verdict.symlinks_into(path, verdict.worktree_roots(repo))
+    return sorted(set(hits))
+
+
+def salvage_screenshots(path, dest, name):
+    """Copy every real smoke-screenshots directory at any depth; the noise regex hides them from inspect()."""
+    for dirpath, dirs, _ in os.walk(path):
+        dirs[:] = [d for d in dirs if d not in verdict._PRUNE_DIRS or d == "smoke-screenshots"]
+        if os.path.basename(dirpath) == "smoke-screenshots" and not os.path.islink(dirpath):
+            rel = os.path.relpath(dirpath, path).replace("/", "_")
+            shutil.copytree(dirpath, f"{dest}/{name}-{rel}", dirs_exist_ok=True, symlinks=True)
+            dirs[:] = []
 
 
 def main(argv, inspect):
@@ -80,9 +83,7 @@ def main(argv, inspect):
         dirty, extra = inspect(path, repo)
         if dirty or extra:
             log.append(("SKIP", path, f"dirty={dirty[:3]} extra={extra[:3]}")); continue
-        src = os.path.join(path, "smoke-screenshots/runs")  # REVIEW runs the NOISE regex hides
-        if os.path.isdir(src) and not os.path.islink(src):
-            shutil.copytree(src, f"{SALVAGE}/{name}-smoke-runs", dirs_exist_ok=True, symlinks=True)
+        salvage_screenshots(path, SALVAGE, name)
         rc, out = sh(f"git worktree remove '{path}'", repo)
         if rc != 0:  # only noise remains (inspect passed), so force is safe
             rc, out = sh(f"git worktree remove --force '{path}'", repo)
@@ -90,7 +91,7 @@ def main(argv, inspect):
             log.append(("FAILED", path, out[:200])); continue
         note = ""
         if not branch.startswith("detached"):
-            brc, bout = sh(f"git branch -d '{branch}'", repo)
+            brc, bout = sh(f"git branch -d '{branch}'", repo)  # refused when the branch has no upstream and the checkout is on another branch
             note = "branch deleted" if brc == 0 else "branch kept (-d refused)"
         log.append(("REMOVED", path, note))
 
