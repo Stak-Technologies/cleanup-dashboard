@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .cache import write_json_atomic
 
-FIELDS = "number,headRefName,headRefOid,baseRefName,state,mergedAt"
+FIELDS = "number,headRefName,headRefOid,baseRefName,state,mergedAt,title"
 LIMIT = 4000
 STATES = ("OPEN", "MERGED", "CLOSED")
 TTL_SECS = 600
@@ -27,6 +27,7 @@ def parse_prs(text):
             "baseRefName": isinstance(row.get("baseRefName"), str),
             "state": row.get("state") in STATES,
             "mergedAt": row.get("mergedAt") is None or isinstance(row.get("mergedAt"), str),
+            "title": row.get("title") is None or isinstance(row.get("title"), str),
         }
         bad = [k for k, ok in checks.items() if not ok]
         if bad:

@@ -20,6 +20,20 @@ export type ScanRow = {
   facts: Record<string, unknown>
 }
 
+// The delete proof a worktree or local-branch row carries (scanners/cleanup_scan/proof.py `summary`).
+export type Unproven = { check: string; reason: string; path?: string; sha?: string; subject?: string; files?: string[]; hard?: boolean }
+export type Proof = { verdict: 'prune' | 'flag'; proofs: string[]; unproven: Unproven[]; unproven_count: number; file_count?: number; commit_count?: number; digest?: string }
+
+// One item of `cleanup_scan remove --items`: a scan row's identity plus, for a flagged item, the typed name and the
+// unproven list (and its digest) the user confirmed on; the backend skips it if the fresh list holds anything else.
+export type DeleteItem = { id: string; category: Category; name: string; path: string | null; repo: string | null; branch: string | null; sub?: string; confirm?: string; unproven?: Unproven[]; unproven_digest?: string | null }
+export type DeleteResult = { id: string; status: 'REMOVED' | 'SKIPPED'; reason: string; branch?: string | null; backup?: string | null }
+
+// A delete waiting on the confirm step. `flagged` items go one at a time and need `name` typed.
+// `lines`: a flagged row's would-be-lost checklist lines, as the row shows them.
+export type Pending = { items: DeleteItem[]; sizeKb: number; flagged: boolean; unproven: Unproven[]; unprovenDigest?: string | null; unprovenCount?: number; fileCount?: number
+  lines?: { glyph: '✓' | '✗' | '!' | '•'; text: string; sub?: string[] }[] }
+
 export type ScanState =
   | { kind: 'idle' }
   | { kind: 'done'; finishedAt: number }
@@ -53,7 +67,20 @@ export type View = {
   discovered: string[]
   isFinding: boolean
   findNote: string | null
+  checked: string[]
+  pending: Pending | null
+  results: Record<string, DeleteResult>
+  isDeleting: boolean
+  deleteNote: string | null
+  offset: number
+  // The verdict filter; null = the first that has rows.
+  filter: VerdictFilter | null
+  expandAll: boolean
+  // Row ids whose open state differs from expandAll.
+  toggled: string[]
 }
+
+export type VerdictFilter = 'prune' | 'flag' | 'keep'
 
 declare module 'claude-code' {
   interface PluginState {

@@ -7,7 +7,8 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+import threading
+from datetime import datetime
 from pathlib import Path
 
 # Auto-generated / bot-owned files that show up as "dirty" but aren't real
@@ -124,7 +125,7 @@ def local_only_data(path):
 def mtime_str(path):
     try:
         ts = Path(path).stat().st_mtime
-        return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
     except OSError:
         return None
 
@@ -177,6 +178,18 @@ def recent_log(repo, ref, n=8):
     if rc != 0:
         return []
     return out.splitlines()
+
+
+LAST_COMMIT_CLIP = 80
+
+
+def last_commit_subject(log_lines):
+    """Subject of the newest non-merge commit in a `git log --oneline` list, clipped; None when all are merges."""
+    for line in log_lines or []:
+        subject = line.split(" ", 1)[1] if " " in line else line
+        if not subject.startswith("Merge"):
+            return subject if len(subject) <= LAST_COMMIT_CLIP else subject[:LAST_COMMIT_CLIP - 1] + "…"
+    return None
 
 
 def gh_available(repo):
@@ -296,17 +309,23 @@ def _mtime(path):
         return None
 
 
-def worktree_fingerprint(wt, trunk_tip):
+def worktree_fingerprint(wt):
     git_dir = _git_dir(wt["path"])
-    return {"head": wt.get("head"), "branch": wt.get("branch"), "trunk": trunk_tip,
+    return {"head": wt.get("head"), "branch": wt.get("branch"),
             "index": _mtime(git_dir / "index") if git_dir else None, "folder": _mtime(wt["path"])}
+
+
+# The pane reads this output through an engine read capped at 4 MiB; full ignored-file lists once made it 12 MB.
+FACT_LIST_CAP = 20
 
 
 def scan_category(config, out_dir, progress):
     """Pane scan: every non-canonical worktree of the configured repos with its legacy verdict."""
     import datetime
 
-    from . import gh, verdict
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import gh, proof, summary, verdict
     from .cache import Cached, fingerprint
 
     noise = verdict.compile_noise(config["noise"]["extra"])
@@ -314,8 +333,14 @@ def scan_category(config, out_dir, progress):
     repos_out, items = [], []
     plan = [(r, worktree_list(r["path"])) for r in config["repos"] if Path(r["path"]).is_dir()]
     gh.prefetch(config, out_dir)
-    progress.total(sum(len(wts) for _, wts in plan))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        provers = dict(zip([r["path"] for r, _ in plan], pool.map(lambda r: proof.Repo(
+            r["path"], r["integration_branches"], config, out_dir, fetch_fresh_secs=None, gh_ttl=gh.TTL_SECS), [r for r, _ in plan])))
+    env = proof.Environment(provers.values())
+    # Each worktree counts twice, facts then proof, so the pane sees the proof phase move rather than call it stalled.
+    progress.total(2 * sum(len(wts) for _, wts in plan))
     today = datetime.date.today()
+    evidences = []
     for repo_cfg, wts in plan:
         repo = repo_cfg["path"]
         trunk = resolve_trunk(repo, repo_cfg["integration_branches"][0])
@@ -323,9 +348,8 @@ def scan_category(config, out_dir, progress):
         repos_out.append(repo_out)
         if trunk is None:
             repo_out["error"] = f"no origin/{repo_cfg['integration_branches'][0]} or origin/main"
-            progress.step(len(wts))
+            progress.step(2 * len(wts))
             continue
-        _, trunk_tip = run(["git", "rev-parse", trunk], cwd=repo)
         prs = gh.pr_list(repo, config["gh_command"], out_dir)
         repo_out["gh_error"] = prs.get("error")
         heads = gh.by_head(prs.get("prs"))
@@ -333,7 +357,7 @@ def scan_category(config, out_dir, progress):
         for wt in wts:
             path = wt["path"]
             if Path(path).resolve() == Path(repo).resolve():
-                progress.step()
+                progress.step(2)
                 continue
 
             def facts(wt=wt, path=path):
@@ -344,17 +368,21 @@ def scan_category(config, out_dir, progress):
                     "detached_sha": None if branch else (head[:8] if head else None),
                     "dirty_files": dirty_count(path), "mtime": mtime_str(path), "mtime_ts": _mtime(path),
                     "size_kb": _du_kb(path), "local_only_data": local_only_data(path),
-                    "ancestor_of_trunk": is_ancestor(repo, ref, trunk) if ref else None,
                     "recent_log": recent_log(repo, ref, n=8) if ref else [],
                     # A worktree folder that is gone (a deleted temp dir) has nothing on disk to inspect.
                     "inspected": list(verdict.inspect(path, repo, noise)) if Path(path).is_dir() else [[], []],
                     "missing": not Path(path).is_dir(),
                 }
 
-            fp = fingerprint(**worktree_fingerprint(wt, trunk_tip), noise=config["noise"]["extra"])
+            fp = fingerprint(**worktree_fingerprint(wt), noise=config["noise"]["extra"])
             wanted.append((repo + "\0" + path, fp, facts))
         records = [dict(r) for r in cached.get_many(wanted, on_done=progress.step)]
-        for record in records:
+        # The one trunk-dependent fact is cheap, so it is taken fresh and a trunk move reuses every cached fact.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            ancestry = list(pool.map(lambda w: is_ancestor(repo, w["branch"] or w["head"], trunk)
+                                     if w["branch"] or w["head"] else None, records))
+        for record, ancestor in zip(records, ancestry):
+            record["ancestor_of_trunk"] = ancestor
             pr = heads.get(record["branch"] or "", {})
             record["merged_pr"], record["open_pr"] = pr.get("merged"), pr.get("open")
         for w in records:
@@ -366,25 +394,80 @@ def scan_category(config, out_dir, progress):
                             {"worktree": w["name"], "via": item["path"], "target": tgt})
         _, remote_refs = run(["git", "for-each-ref", "--format=%(refname) %(objectname)", "refs/remotes"], cwd=repo)
         remotes_fp = fingerprint(refs=remote_refs)
-        for w, (key, fp, _) in zip(records, wanted):
-            # classify runs cherry and `branch -r --contains`, slow on repos with many remote branches.
-            classify_fp = fingerprint(item=fp, remotes=remotes_fp, today=today.isoformat(),
-                                      depended_on_by=w.get("depended_on_by"), merged=w["merged_pr"], open=w["open_pr"])
-            verdict_name, evidence = cached.get(key + "\0verdict", classify_fp, lambda w=w: list(verdict.classify(
-                w, repo, trunk, today, noise, inspected=tuple(w["inspected"]))), count=False)
+        prover = provers[repo]
+        contents = _proof_contents(cached, prover, records, wanted, progress)
+        for w, content in zip(records, contents):
+            w["proof"] = proof.summary(proof.prove_worktree(prover, env, w["path"], [proof.norm(w["path"])], content))
+        # classify runs cherry and `branch -r --contains`, slow on repos with many remote branches.
+        verdicts = cached.get_many([(key + "\0verdict", fingerprint(
+            item=fp, remotes=remotes_fp, trunk=trunk, ancestor=w["ancestor_of_trunk"], age=verdict.age_bucket(w, today),
+            depended_on_by=w.get("depended_on_by"), merged=w["merged_pr"], open=w["open_pr"]),
+            lambda w=w: list(verdict.classify(w, repo, trunk, today, noise, inspected=tuple(w["inspected"]))))
+            for w, (key, fp, _) in zip(records, wanted)], count=False)
+        for w, (verdict_name, evidence) in zip(records, verdicts):
             if w.get("missing"):
                 evidence = "folder is gone; git still lists it (git worktree prune clears it). " + evidence
             items.append({
                 "id": w["path"], "category": "worktrees", "repo": repo, "name": w["name"], "path": w["path"],
                 "branch": w["branch"], "head": w["head"], "size_kb": w["size_kb"], "mtime": w["mtime_ts"],
                 "verdict": verdict_name, "evidence": verdict.plain(evidence),
-                "facts": {"ancestor_of_trunk": w["ancestor_of_trunk"], "dirty": w["inspected"][0],
-                          "unique_ignored": w["inspected"][1], "depended_on_by": w.get("depended_on_by", []),
+                "facts": {"last_commit": last_commit_subject(w["recent_log"]),
+                          "ancestor_of_trunk": w["ancestor_of_trunk"], "dirty": w["inspected"][0],
+                          "unique_ignored": w["inspected"][1][:FACT_LIST_CAP],
+                          "unique_ignored_count": len(w["inspected"][1]), "depended_on_by": w.get("depended_on_by", []),
                           "merged_pr": w["merged_pr"], "open_pr": w["open_pr"], "trunk": trunk,
-                          "missing": w.get("missing", False)},
+                          "missing": w.get("missing", False), "proof": w["proof"]},
             })
+            pr = w["merged_pr"] or w["open_pr"] or {}
+            subjects = [line.split(" ", 1)[1] if " " in line else line for line in w["recent_log"]]
+            evidences.append(summary.evidence_for(w["name"], w["branch"], pr.get("title"), subjects))
     cached.save()
+    sentences = summary.summarize(config["summary_command"], out_dir, evidences)
+    for item, evidence in zip(items, evidences):
+        item["facts"]["work_summary"] = sentences.get(summary.key_of(evidence))
     return {"repos": repos_out, "items": items, "stats": cached.stats()}
+
+
+def _proof_contents(cached, prover, records, wanted, progress):
+    """`proof.prove_content` per record (None where the folder or its `.git` link is gone). Check A is cached on the
+    tip, the integration refs and the PRs; `proof.local_state` takes the worktree's inventory fresh each scan and reuses only check D's file comparison."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import proof
+    from .cache import fingerprint
+
+    entries = [prover.entry(w["path"]) if Path(w["path"], ".git").exists() else None for w in records]
+    live = [i for i, entry in enumerate(entries) if entry]
+    commits = dict(zip(live, cached.get_many([
+        (wanted[i][0] + "\0commits", fingerprint(**proof.commit_inputs(prover, entries[i]["head"])),
+         lambda i=i: list(proof.check_commits(prover, entries[i]["head"]))) for i in live], count=False)))
+    progress.step(len(records) - len(live))
+    checkouts = proof.other_checkouts(prover.path, prover.worktrees, [])
+    step_lock = threading.Lock()
+
+    def local_of(i):
+        key = wanted[i][0] + "\0data"
+        state = proof.local_state(prover, records[i]["path"], [proof.norm(records[i]["path"])], cached.peek(key))
+        with step_lock:
+            progress.step()
+        return state
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        local = dict(zip(live, pool.map(local_of, live)))
+    for i, state in local.items():
+        if state["data"] is not None:
+            cached.put(wanted[i][0] + "\0data", state["data"])
+    def content_of(i):
+        if i not in local:
+            return None
+        try:
+            return proof.prove_content(prover, records[i]["path"], [proof.norm(records[i]["path"])],
+                                       commits=commits[i], local=local[i])
+        except OSError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(content_of, range(len(records))))
 
 
 SKIP_DIRS = {"node_modules", ".venv", "venv", "__pycache__", "Library"}

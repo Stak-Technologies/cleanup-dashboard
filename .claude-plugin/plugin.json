@@ -1,7 +1,10 @@
 {
   "name": "cleanup-dashboard",
   "version": "0.1.0",
-  "description": "A pane that shows worktrees, plan folders, branches and tmux sessions with prune / flag / keep verdicts, from cached background scans.",
+  "description": "A pane that shows worktrees, plan folders, branches and tmux sessions with prune / flag / keep verdicts, and deletes only what it has proven safe.",
   "types": "./types/index.d.ts",
-  "license": "MIT"
+  "license": "MIT",
+  "author": {
+    "name": "cleanup-dashboard contributors"
+  }
 }

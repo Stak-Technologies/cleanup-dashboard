@@ -1,0 +1,12 @@
+{
+  "name": "cleanup-dashboard",
+  "owner": {
+    "name": "Stak-Technologies"
+  },
+  "plugins": [
+    {
+      "name": "cleanup-dashboard",
+      "source": "./"
+    }
+  ]
+}

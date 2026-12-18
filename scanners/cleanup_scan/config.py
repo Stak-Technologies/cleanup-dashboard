@@ -15,9 +15,11 @@ DEFAULTS = {
     "integration_branches": ["staging", "main"],
     "noise": {"extra": []},
     "gh_command": ["gh"],
+    "summary_command": ["claude", "-p", "--model", "haiku"],
     "tmux": {"infra": {}, "lane_state_dir": None, "lane_sh": None, "checkpoint_dir": None,
              "sample_secs": 20, "idle_min": 120},
     "scan_deadline_secs": 1800,
+    "state_dir": "~/.cache/cleanup-dashboard/state",
 }
 
 
@@ -78,10 +80,12 @@ def load_config(path=DEFAULT_PATH):
     _check_keys(noise, ("extra",), "noise")
     cfg["noise"]["extra"] = _strings(noise.get("extra", []), "noise.extra")
     cfg["gh_command"] = _strings(raw.get("gh_command", cfg["gh_command"]), "gh_command")
+    cfg["summary_command"] = _strings(raw.get("summary_command", cfg["summary_command"]), "summary_command")
     tmux = raw.get("tmux", {})
     _check_keys(tmux, DEFAULTS["tmux"], "tmux")
     cfg["tmux"].update(tmux)
     for key in ("lane_state_dir", "lane_sh", "checkpoint_dir"):
         cfg["tmux"][key] = _path(cfg["tmux"][key])
     cfg["scan_deadline_secs"] = int(raw.get("scan_deadline_secs", cfg["scan_deadline_secs"]))
+    cfg["state_dir"] = _path(raw.get("state_dir", cfg["state_dir"]))
     return cfg

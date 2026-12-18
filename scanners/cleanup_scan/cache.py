@@ -57,19 +57,20 @@ class Cached:
         self.new[key] = {"fp": fp, "data": data}
         return data
 
-    def get_many(self, wanted, workers=8, on_done=None):
-        """[(key, fp, compute)] -> [data], recomputing changed items `workers` at a time."""
+    def get_many(self, wanted, workers=8, on_done=None, count=True, valid=None):
+        """[(key, fp, compute)] -> [data], recomputing changed items `workers` at a time. `count` as in `get`.
+        `valid(data)` False also recomputes: for inputs read only after computing, so not in the fingerprint."""
         from concurrent.futures import ThreadPoolExecutor
 
         results = [None] * len(wanted)
         stale = []
         for i, (key, fp, compute) in enumerate(wanted):
-            self.total += 1
-            if needs_rescan(self.old, key, fp):
+            self.total += count
+            if needs_rescan(self.old, key, fp) or (valid and not valid(self.old[key]["data"])):
                 stale.append(i)
             else:
                 results[i] = self.old[key]["data"]
-                self.reused += 1
+                self.reused += count
                 if on_done:
                     on_done()
         pool = ThreadPoolExecutor(max_workers=workers)
@@ -85,6 +86,15 @@ class Cached:
         for (key, fp, _), data in zip(wanted, results):
             self.new[key] = {"fp": fp, "data": data}
         return results
+
+    def peek(self, key):
+        """The data this key held at the last save, whatever its fingerprint; None when there is none."""
+        entry = self.old.get(key)
+        return entry["data"] if isinstance(entry, dict) and "data" in entry else None
+
+    def put(self, key, data):
+        """Keep `data` under `key` for the next run; `peek` reads it back without a fingerprint."""
+        self.new[key] = {"fp": "", "data": data}
 
     def save(self):
         save(self.path, self.new)
